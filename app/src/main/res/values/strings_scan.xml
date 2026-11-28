@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- scan 모듈 문자열 (담당: dev-scan) -->
+<resources>
+    <string name="scan_error_folder_access">명함 폴더에 접근할 수 없어요. 설정에서 폴더를 다시 지정해 주세요.</string>
+    <string name="scan_error_folder_read">명함 폴더를 읽지 못했어요. 잠시 후 다시 시도해 주세요.</string>
+    <string name="scan_error_unexpected">명함을 스캔하다 문제가 생겼어요. 잠시 후 다시 시도해 주세요.</string>
+</resources>
