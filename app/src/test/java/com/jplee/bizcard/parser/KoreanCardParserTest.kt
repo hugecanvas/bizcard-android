@@ -50,6 +50,12 @@ class KoreanCardParserTest(private val text: String, private val expected: Parse
             card("유한회사 예제팀", ParsedCardFields(company = "유한회사 예제팀")),
             card("개발팀 김예솔 대리", ParsedCardFields(name = "김예솔", department = "개발팀", jobTitle = "대리")),
             card("Example Group\nCTO", ParsedCardFields(company = "Example Group", jobTitle = "CTO")),
+            card("M. 0I0-0000-0031", ParsedCardFields(mobile = "010-0000-0031")),
+            card("0l0.0000.0032", ParsedCardFields(mobile = "010-0000-0032")),
+            card("+82 I0 0000 0033", ParsedCardFields(mobile = "010-0000-0033")),
+            card("l588-0034", ParsedCardFields(phone = "1588-0034")),
+            card("oIo-oooo-oooo", ParsedCardFields()),
+            card("demo0I0-0000-0035@example.com", ParsedCardFields(email = "demo0i0-0000-0035@example.com")),
             card("!!\n12345", ParsedCardFields()),
             card("", ParsedCardFields()),
         )

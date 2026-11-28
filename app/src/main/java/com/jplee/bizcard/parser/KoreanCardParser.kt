@@ -11,7 +11,7 @@ private val emailPattern = Regex("""(?i)(?:e-?mail[.:]\s*)?([a-z0-9_%+-]+(?:\.[a
 private val sitePattern = Regex("""(?i)\b(?:(?:https?://|www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|kr|io|edu|biz|co))\b(?:/[^\s,;]*)?""")
 private val phonePattern = Regex(
     """(?ix)(?<![a-z0-9])(?:(mobile|mob|h\.?p|c\.?p|휴대전화|휴대폰|핸드폰|m|telephone|tel|phone|office|대표전화|대표|전화|direct|t|d|fax|팩스|f)\s*[.:]?\s*)?""" +
-        """((?:(?:\+?82[\s.-]*\(?[1-7][0-9OIl]?|[0O]\s*\(?[1-7][0-9OIl]?|\([0O][1-7][0-9OIl]?)\)?[\s.-]*[0-9OIl]{3,4}|1[568][0-9OIl]{2})[\s.-]*[0-9OIl]{4})(?![a-z0-9])"""
+        """((?:(?:\+?82[\s.-]*\(?|[0O]\s*\(?|\([0O])[1-7Il][0-9OIl]?\)?[\s.-]*[0-9OIl]{3,4}|[1Il][568][0-9OIl]{2})[\s.-]*[0-9OIl]{4})(?![a-z0-9])"""
 )
 private val addressLabel = Regex("""(?i)^(?:주소\s*[:.]?|address\b\s*[:.]?|add\b\s*[.:]?|a[.:])\s*""")
 private val addressPattern = Regex("""(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|경북|경남|전북|전남|제주|[가-힣]+[시군구])\S*\s+.*(?:로|길|동|리|읍|면)\s*\d""")
@@ -107,7 +107,9 @@ private class Contacts {
             " "
         }
         for (match in phonePattern.findAll(withoutSite)) {
-            val raw = match.groupValues[2].uppercase().replace('O', '0').replace('I', '1').replace('L', '1')
+            val candidate = match.groupValues[2]
+            if (candidate.none(Char::isDigit)) continue
+            val raw = candidate.uppercase().replace('O', '0').replace('I', '1').replace('L', '1')
             val digits = PhoneNumbers.toDomesticDigits(raw)
             val number = PhoneNumbers.format(digits)
             if ('-' !in number) continue
