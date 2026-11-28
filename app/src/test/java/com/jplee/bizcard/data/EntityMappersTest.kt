@@ -1,0 +1,105 @@
+package com.jplee.bizcard.data
+
+import com.jplee.bizcard.data.db.ImportEntity
+import com.jplee.bizcard.data.db.preparedForInsert
+import com.jplee.bizcard.data.db.preparedForUpdate
+import com.jplee.bizcard.data.db.toDomain
+import com.jplee.bizcard.data.db.toEntity
+import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.ImportRecord
+import com.jplee.bizcard.domain.model.ImportStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class EntityMappersTest {
+
+    private val sample = BusinessCard(
+        id = 7,
+        name = "김가상",
+        company = "(주)샘플테크",
+        department = "개발팀",
+        jobTitle = "팀장",
+        mobile = "010-0000-1234",
+        phone = "02-000-1234",
+        fax = "02-000-1235",
+        email = "sample@example.com",
+        website = "www.example.com",
+        address = "서울특별시 중구 예시로 1",
+        memo = "가상 메모",
+        imagePath = "/data/user/0/com.jplee.bizcard/files/cards/sample.jpg",
+        sourceUri = "content://example/document/1",
+        rawText = "김가상\n(주)샘플테크",
+        favorite = true,
+        createdAt = 1_000L,
+        updatedAt = 2_000L,
+    )
+
+    @Test
+    fun cardToEntity_computesSearchColumns() {
+        val entity = sample.toEntity()
+        assertEquals("01000001234 020001234 020001235", entity.searchDigits)
+        assertEquals("ㄱㄱㅅ ㅈㅅㅍㅌㅋ", entity.searchInitials)
+    }
+
+    @Test
+    fun cardRoundTrip_preservesAllFields() {
+        assertEquals(sample, sample.toEntity().toDomain())
+    }
+
+    @Test
+    fun cardToEntity_recomputesSearchColumnsAfterEdit() {
+        val edited = sample.copy(name = "이예시", mobile = "010-0000-9999", phone = "", fax = "")
+        val entity = edited.toEntity()
+        assertEquals("01000009999", entity.searchDigits)
+        assertEquals("ㅇㅇㅅ ㅈㅅㅍㅌㅋ", entity.searchInitials)
+    }
+
+    @Test
+    fun importRoundTrip_preservesAllFields() {
+        ImportStatus.entries.forEach { status ->
+            val record = ImportRecord(
+                sourceUri = "content://example/document/$status",
+                lastModified = 123L,
+                size = 456L,
+                cardId = if (status == ImportStatus.IMPORTED) 7L else null,
+                status = status,
+                importedAt = 789L,
+            )
+            assertEquals(record, record.toEntity().toDomain())
+        }
+    }
+
+    @Test
+    fun importEntity_unknownStatusFallsBackToFailed() {
+        val entity = ImportEntity("content://example/document/9", 1L, 2L, null, "SOMETHING_ELSE", 3L)
+        assertEquals(ImportStatus.FAILED, entity.toDomain().status)
+    }
+
+    @Test
+    fun preparedForInsert_resetsIdAndKeepsTimes() {
+        val prepared = sample.preparedForInsert(now = 9_999L)
+        assertEquals(0L, prepared.id)
+        assertEquals(1_000L, prepared.createdAt)
+        assertEquals(2_000L, prepared.updatedAt)
+    }
+
+    @Test
+    fun preparedForInsert_fillsZeroTimes() {
+        val prepared = sample.copy(createdAt = 0L, updatedAt = 0L).preparedForInsert(now = 9_999L)
+        assertEquals(9_999L, prepared.createdAt)
+        assertEquals(9_999L, prepared.updatedAt)
+
+        val onlyUpdatedZero = sample.copy(updatedAt = 0L).preparedForInsert(now = 9_999L)
+        assertEquals(1_000L, onlyUpdatedZero.createdAt)
+        assertEquals(1_000L, onlyUpdatedZero.updatedAt)
+    }
+
+    @Test
+    fun preparedForUpdate_fillsOnlyZeroUpdatedAt() {
+        assertEquals(sample, sample.preparedForUpdate(now = 9_999L))
+        val prepared = sample.copy(updatedAt = 0L).preparedForUpdate(now = 9_999L)
+        assertEquals(9_999L, prepared.updatedAt)
+        assertEquals(sample.id, prepared.id)
+        assertEquals(sample.createdAt, prepared.createdAt)
+    }
+}
