@@ -1,0 +1,62 @@
+package com.jplee.bizcard.data
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.jplee.bizcard.domain.SettingsRepository
+import com.jplee.bizcard.domain.model.AppSettings
+import com.jplee.bizcard.domain.model.SortOrder
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+
+/** DataStore Preferences("settings") 기반 앱 설정. */
+class DataStoreSettingsRepository(
+    private val dataStore: DataStore<Preferences>,
+) : SettingsRepository {
+
+    override val settings: Flow<AppSettings> = dataStore.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map(SettingsKeys::toSettings)
+        .distinctUntilChanged()
+
+    override suspend fun current(): AppSettings = settings.first()
+
+    override suspend fun setFolderUri(uri: String?) {
+        dataStore.edit { prefs ->
+            if (uri.isNullOrBlank()) prefs.remove(SettingsKeys.FOLDER_URI) else prefs[SettingsKeys.FOLDER_URI] = uri
+        }
+    }
+
+    override suspend fun setSortOrder(order: SortOrder) {
+        dataStore.edit { it[SettingsKeys.SORT_ORDER] = order.name }
+    }
+
+    override suspend fun setLastScanAt(timestamp: Long) {
+        dataStore.edit { it[SettingsKeys.LAST_SCAN_AT] = timestamp }
+    }
+}
+
+/** 설정 키와 Preferences → AppSettings 변환 */
+internal object SettingsKeys {
+    val FOLDER_URI = stringPreferencesKey("folder_uri")
+    /** SortOrder.name 으로 저장 */
+    val SORT_ORDER = stringPreferencesKey("sort_order")
+    val LAST_SCAN_AT = longPreferencesKey("last_scan_at")
+
+    fun toSettings(prefs: Preferences): AppSettings {
+        val defaults = AppSettings()
+        return AppSettings(
+            folderUri = prefs[FOLDER_URI]?.takeIf { it.isNotBlank() },
+            sortOrder = prefs[SORT_ORDER]?.let { saved -> SortOrder.entries.firstOrNull { it.name == saved } }
+                ?: defaults.sortOrder,
+            lastScanAt = prefs[LAST_SCAN_AT] ?: defaults.lastScanAt,
+        )
+    }
+}
