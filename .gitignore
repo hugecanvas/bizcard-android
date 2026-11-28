@@ -1,0 +1,5 @@
+# 이 PC에만 있어야 하는 파일 (설정 스크립트가 워크스페이스마다 복사해 줘요)
+local.properties
+keystore.properties
+*.jks
+*.keystore

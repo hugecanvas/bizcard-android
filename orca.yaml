@@ -1,0 +1,6 @@
+# Orca 설정 파일
+# 새 워크스페이스를 만들 때마다 scripts.setup이 자동으로 실행돼요.
+# Windows에서는 cmd.exe로 실행되기 때문에, 한글 경로를 안전하게 다루도록
+# 실제 작업은 PowerShell 스크립트(scripts/orca-setup.ps1)에 맡겨요.
+scripts:
+  setup: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\orca-setup.ps1
