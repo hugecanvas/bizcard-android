@@ -34,8 +34,11 @@ Room 2.8.4(KSP), DataStore, WorkManager, DocumentFile, Coil 2.7, ML Kit `text-re
 2. 각 모듈은 `XxxModule.kt`의 `provide…()` 함수만 바꿔 구현체를 연결합니다. `di/AppContainer.kt`는 건드리지 않습니다.
 3. 빌드 파일(`*.gradle.kts`, `libs.versions.toml`)과 `AndroidManifest.xml`은 수정하지 않습니다. 의존성/매니페스트 항목이 더 필요하면 `ask`로 요청합니다.
 4. 문자열 리소스는 모듈별 파일을 따로 씁니다: `res/values/strings_ui.xml`, `strings_scan.xml` 등 (공용 `strings.xml`은 수정 금지). Compose 화면 문자열은 코드 상수로 써도 됩니다.
-5. 완료 조건: `.\gradlew.bat assembleDebug testDebugUnitTest` 성공. 결과를 커밋(자기 브랜치)하고 보고합니다.
-6. 개인정보: 샘플/테스트 데이터는 모두 가상의 이름·회사·번호(예: 010-0000-xxxx, example.com)만 씁니다.
+5. **빌드는 반드시 잠금 래퍼로** 실행합니다 (PC 메모리 8GB, 빌드는 한 번에 하나만):
+   `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gradle-locked.ps1 assembleDebug testDebugUnitTest`
+   `gradlew`를 직접 실행하지 않습니다. 에뮬레이터는 Checker만 사용합니다.
+6. 완료 조건: 위 명령 성공. 결과를 자기 브랜치에 커밋하고 보고합니다.
+7. 개인정보: 샘플/테스트 데이터는 모두 가상의 이름·회사·번호(예: 010-0000-xxxx, example.com)만 씁니다.
 
 ## 4. 공용 동작 약속
 - **이미지 사본:** 스캔 시 원본을 `filesDir/cards/<uuid>.jpg`로 복사(긴 변 최대 1600px, EXIF 회전 반영)하고 `BusinessCard.imagePath`에 절대 경로를 넣습니다. 원본이 지워져도 프리뷰는 유지됩니다.
