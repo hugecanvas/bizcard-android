@@ -1,31 +1,104 @@
 package com.jplee.bizcard.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.jplee.bizcard.di.AppContainer
+import com.jplee.bizcard.ui.cards.CardListScreen
+import com.jplee.bizcard.ui.detail.CardDetailScreen
+import com.jplee.bizcard.ui.edit.CardEditScreen
+import com.jplee.bizcard.ui.navigation.Routes
+import com.jplee.bizcard.ui.onboarding.OnboardingScreen
+import com.jplee.bizcard.ui.settings.SettingsScreen
+import com.jplee.bizcard.ui.theme.BizCardTheme
 
 /**
- * [임시 화면 - ui 담당이 온보딩/목록/상세/편집/설정 내비게이션으로 교체해요]
- * MainActivity는 이 함수만 호출하므로 시그니처는 유지해 주세요.
+ * 앱 최상위 화면. MainActivity가 이 함수만 호출하므로 시그니처를 유지해요.
+ * 시작 화면: 폴더 미지정 → 온보딩, 지정됨 → 명함 목록. 설정을 읽는 동안에는 빈 화면이에요.
  */
 @Composable
 fun BizCardRoot(container: AppContainer) {
-    val cardsFlow = remember { container.cardRepository.observeCards() }
-    val cards by cardsFlow.collectAsState(initial = emptyList())
-    MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Box(contentAlignment = Alignment.Center) {
-                Text("명함첩 - 명함 ${cards.size}장")
-            }
+    BizCardTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            val rootVm: RootViewModel = viewModel(factory = RootViewModel.factory(container))
+            val startRoute by rootVm.startRoute.collectAsStateWithLifecycle()
+            startRoute?.let { BizCardNavHost(container = container, startRoute = it) }
         }
     }
+}
+
+@Composable
+private fun BizCardNavHost(container: AppContainer, startRoute: String) {
+    val navController = rememberNavController()
+    val idArgument = listOf(navArgument(Routes.ARG_ID) { type = NavType.LongType })
+
+    NavHost(navController = navController, startDestination = startRoute) {
+        composable(Routes.ONBOARDING) { entry ->
+            OnboardingScreen(
+                container = container,
+                onFinished = {
+                    if (navController.isCurrent(entry)) {
+                        navController.navigate(Routes.CARDS) {
+                            popUpTo(Routes.ONBOARDING) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                },
+            )
+        }
+        composable(Routes.CARDS) { entry ->
+            CardListScreen(
+                container = container,
+                onOpenCard = { id -> if (navController.isCurrent(entry)) navController.navigate(Routes.cardDetail(id)) },
+                onOpenSettings = { if (navController.isCurrent(entry)) navController.navigate(Routes.SETTINGS) },
+            )
+        }
+        composable(Routes.CARD_DETAIL, arguments = idArgument) { entry ->
+            val id = entry.arguments?.getLong(Routes.ARG_ID) ?: 0L
+            CardDetailScreen(
+                container = container,
+                cardId = id,
+                onBack = { navController.popIfCurrent(entry) },
+                onEdit = { if (navController.isCurrent(entry)) navController.navigate(Routes.cardEdit(id)) },
+                onDeleted = { navController.popIfCurrent(entry) },
+            )
+        }
+        composable(Routes.CARD_EDIT, arguments = idArgument) { entry ->
+            val id = entry.arguments?.getLong(Routes.ARG_ID) ?: 0L
+            CardEditScreen(
+                container = container,
+                cardId = id,
+                onDone = { navController.popIfCurrent(entry) },
+            )
+        }
+        composable(Routes.SETTINGS) { entry ->
+            SettingsScreen(
+                container = container,
+                onBack = { navController.popIfCurrent(entry) },
+            )
+        }
+    }
+}
+
+/**
+ * 이 화면이 지금 맨 위 화면인지. 빠른 중복 탭으로 두 번 이동하거나 두 번 뒤로 가는 것을 막아요.
+ * (폴더 선택 결과처럼 화면이 RESUMED 되기 전에 오는 이벤트도 놓치지 않도록 수명주기 대신 백스택으로 판단해요)
+ */
+private fun NavHostController.isCurrent(entry: NavBackStackEntry): Boolean =
+    currentBackStackEntry?.id == entry.id
+
+private fun NavHostController.popIfCurrent(entry: NavBackStackEntry) {
+    if (isCurrent(entry)) popBackStack()
 }
