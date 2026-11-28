@@ -1,0 +1,52 @@
+# 명함첩 (BizCard) 개발 계획 & 작업 규칙
+
+## 1. 목표
+갤러리의 "명함 사진 폴더"를 최초 1회 지정하면, 그 폴더에 들어오는 명함 사진을 OCR로 분석해
+**앱 자체 전화번호부**(기본 주소록 미사용)를 만드는 Android 앱.
+
+| # | 요구사항 | 구현 방식 |
+|---|---|---|
+| 2 | 최초 구동 시 폴더 지정 → OCR → 전화번호부 | 온보딩에서 SAF `OPEN_DOCUMENT_TREE` → 영구 권한 → 새 이미지 감지 → ML Kit 한국어 OCR → 파서 → Room 저장 |
+| 3 | 자체 전화번호부 | Room DB(`BusinessCard`), 연락처 권한 없음 |
+| 4 | 전화번호 → 전화/문자 | `ACTION_DIAL tel:` / `ACTION_SENDTO smsto:` 선택 |
+| 5 | 메일 → 이메일 앱 | `ACTION_SENDTO mailto:` |
+| 6 | 조회/찾기 | 통합 검색(이름/회사/부서/직함/이메일/주소/메모 + 숫자만으로 전화번호), 정렬 |
+| 7 | 명함 프리뷰 | 목록 썸네일 + 상세 상단 이미지 + 전체화면 핀치 줌 |
+| 8 | APK | debug APK + 로컬 키스토어 서명 release APK |
+
+## 2. 기술 스택
+Kotlin 2.2.10 (AGP 9.4.1 내장 Kotlin), Gradle 9.6.0, compileSdk/targetSdk 37, minSdk 26,
+Jetpack Compose(BOM 2026.02.01) + Material 3, Navigation Compose(문자열 route),
+Room 2.8.4(KSP), DataStore, WorkManager, DocumentFile, Coil 2.7, ML Kit `text-recognition-korean` 16.0.1(번들 모델, 온디바이스).
+
+## 3. 패키지 구조와 담당(소유권)
+
+| 경로 (`app/src/main/java/com/jplee/bizcard/…`) | 담당 | 내용 |
+|---|---|---|
+| `domain/**`, `di/**`, `MainActivity.kt`, `BizCardApplication.kt`, 빌드 파일, `AndroidManifest.xml` | Coordinator | 계약(인터페이스/모델), DI, 빌드 설정 |
+| `parser/**` (+ `src/test/.../parser/**`) | dev-parser | `CardParser` 구현 + 단위 테스트 |
+| `data/**` (+ `src/test/.../data/**`) | dev-data | `CardRepository`, `SettingsRepository` 구현 (Room/DataStore) |
+| `scan/**` (+ `src/test/.../scan/**`) | dev-scan | `OcrEngine`, `FolderManager`, `CardScanner`, WorkManager 워커, 이미지 사본 저장 |
+| `ui/**` | dev-ui | 테마, 내비게이션, 온보딩/목록/상세/편집/설정 화면, 전화·문자·메일 인텐트 |
+
+### 규칙
+1. **자기 소유 경로만 수정**합니다. 계약(`domain/Contracts.kt`, `domain/model/Models.kt`) 변경이 필요하면 Coordinator에게 `ask`로 요청합니다.
+2. 각 모듈은 `XxxModule.kt`의 `provide…()` 함수만 바꿔 구현체를 연결합니다. `di/AppContainer.kt`는 건드리지 않습니다.
+3. 빌드 파일(`*.gradle.kts`, `libs.versions.toml`)과 `AndroidManifest.xml`은 수정하지 않습니다. 의존성/매니페스트 항목이 더 필요하면 `ask`로 요청합니다.
+4. 문자열 리소스는 모듈별 파일을 따로 씁니다: `res/values/strings_ui.xml`, `strings_scan.xml` 등 (공용 `strings.xml`은 수정 금지). Compose 화면 문자열은 코드 상수로 써도 됩니다.
+5. 완료 조건: `.\gradlew.bat assembleDebug testDebugUnitTest` 성공. 결과를 커밋(자기 브랜치)하고 보고합니다.
+6. 개인정보: 샘플/테스트 데이터는 모두 가상의 이름·회사·번호(예: 010-0000-xxxx, example.com)만 씁니다.
+
+## 4. 공용 동작 약속
+- **이미지 사본:** 스캔 시 원본을 `filesDir/cards/<uuid>.jpg`로 복사(긴 변 최대 1600px, EXIF 회전 반영)하고 `BusinessCard.imagePath`에 절대 경로를 넣습니다. 원본이 지워져도 프리뷰는 유지됩니다.
+- **중복 방지 키:** 원본 document URI(`sourceUri`). 처리 기록(`ImportRecord`)이 있으면 일반 스캔에서는 건너뜁니다. 사용자가 지운 명함은 일반 스캔으로 되살아나지 않습니다(강제 스캔 시에만).
+- **명함 아님 판정:** OCR 텍스트가 거의 없거나(예: 5자 미만) 전화/이메일/이름 후보가 모두 없으면 `NOT_A_CARD`로 기록합니다.
+- **스캔 시점:** 앱 시작·화면 복귀(ON_RESUME) 시 `requestScan()`, 목록 당겨서 새로고침, WorkManager 15분 주기.
+- **전화번호 형식:** 저장은 `PhoneNumbers.format()` 결과(예: `010-1234-5678`), 검색은 숫자만 비교.
+
+## 5. PDCA 체계
+- **P** Coordinator: 계획·계약·작업 명세
+- **D** dev-parser / dev-data / dev-scan / dev-ui (병렬, 각자 하위 워크트리·브랜치)
+- **C** Checker(기술 검증) 2회, Producer(요구사항 검수) 2회
+- **A** 지적 사항 수정 후 재검증
+- 순서: Do → 통합 → [Checker#1 + Producer#1] → Act#1 → Checker#2 → Act#2 → Producer#2(최종 검토·보고서) → 사용자 보고 → (승인 후) GitHub 등록

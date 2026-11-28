@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 공용 문자열. 각 모듈 담당자는 자기 파일(strings_ui.xml, strings_scan.xml 등)을 따로 만들어 충돌을 피해요. -->
+<resources>
+    <string name="app_name">명함첩</string>
+</resources>

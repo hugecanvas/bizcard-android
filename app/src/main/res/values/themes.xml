@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 실제 테마(색상/타이포)는 Compose(ui/theme)에서 정의해요. 여기는 창 배경과 상태바만 맞춰요. -->
+    <style name="Theme.BizCard" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>

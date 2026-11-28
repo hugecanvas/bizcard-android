@@ -3,3 +3,23 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# 빌드 산출물
+.gradle/
+.kotlin/
+build/
+/app/release/
+/dist/
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Claude Code 로컬 설정
+.claude/settings.local.json
+
+# 오케스트레이션 작업 명세(로컬)
+/.orch/

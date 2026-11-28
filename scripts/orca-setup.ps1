@@ -14,7 +14,8 @@ $ErrorActionPreference = 'Stop'
 $localFiles = @(
     'local.properties',          # Android SDK 경로
     'keystore.properties',       # 앱 서명 정보
-    'app\google-services.json'   # Firebase 설정
+    'app\google-services.json',  # Firebase 설정
+    '.claude\settings.local.json' # Claude Code 권한 설정 (워커가 승인 창 없이 작업)
 )
 
 $worktree = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\')

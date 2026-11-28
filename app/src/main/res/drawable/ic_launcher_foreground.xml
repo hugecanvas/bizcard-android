@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 명함 모양 런처 아이콘 (108dp 적응형 아이콘, 안전 영역 66dp 안쪽에 그려요) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 카드 본체 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,38h48a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z" />
+    <!-- 프로필 원 -->
+    <path
+        android:fillColor="#FF1F4FD8"
+        android:pathData="M42,51m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+    <!-- 텍스트 줄 -->
+    <path
+        android:fillColor="#FF1F4FD8"
+        android:pathData="M54,47h20v3h-20z" />
+    <path
+        android:fillColor="#FF9DB4F2"
+        android:pathData="M54,53h16v3h-16z" />
+    <path
+        android:fillColor="#FF9DB4F2"
+        android:pathData="M34,62h40v3h-40z" />
+</vector>
