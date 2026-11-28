@@ -1,27 +1,25 @@
 package com.jplee.bizcard.scan
 
 import android.content.Context
-import android.net.Uri
 import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.CardScanner
 import com.jplee.bizcard.domain.FolderManager
 import com.jplee.bizcard.domain.OcrEngine
 import com.jplee.bizcard.domain.SettingsRepository
-import com.jplee.bizcard.domain.model.OcrResult
-import com.jplee.bizcard.domain.model.ScanState
-import com.jplee.bizcard.domain.model.ScanSummary
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
 /**
- * [임시 구현 - scan 담당이 ML Kit OCR / SAF 폴더 / 스캔 파이프라인 / WorkManager로 교체해요]
+ * scan 모듈 구현체 연결 (담당: dev-scan)
+ * - OCR: ML Kit 한국어 온디바이스 인식 ([MlKitOcrEngine])
+ * - 폴더: SAF 영구 권한 ([SafFolderManager])
+ * - 스캔: 폴더 나열 → OCR → 파서 → 저장 ([DefaultCardScanner]) + WorkManager 주기 스캔 ([ScanWorker])
+ *   + 앱이 떠 있는 동안 MediaStore 변경 감지 ([NewImageWatcher])
  */
 object ScanModule {
-    fun provideOcrEngine(context: Context): OcrEngine = PlaceholderOcrEngine()
+    fun provideOcrEngine(context: Context): OcrEngine = MlKitOcrEngine(context)
 
     fun provideFolderManager(context: Context, settingsRepository: SettingsRepository): FolderManager =
-        PlaceholderFolderManager(settingsRepository)
+        SafFolderManager(context, settingsRepository)
 
     fun provideCardScanner(
         context: Context,
@@ -30,23 +28,16 @@ object ScanModule {
         ocrEngine: OcrEngine,
         cardParser: CardParser,
         folderManager: FolderManager,
-    ): CardScanner = PlaceholderCardScanner()
-}
-
-private class PlaceholderOcrEngine : OcrEngine {
-    override suspend fun recognize(imageUri: Uri): OcrResult = OcrResult(text = "", lines = emptyList())
-}
-
-private class PlaceholderFolderManager(private val settings: SettingsRepository) : FolderManager {
-    override suspend fun setFolder(treeUri: Uri) = settings.setFolderUri(treeUri.toString())
-    override fun hasAccess(treeUri: String?): Boolean = treeUri != null
-    override fun displayName(treeUri: String?): String? = treeUri?.let { Uri.parse(it).lastPathSegment }
-}
-
-private class PlaceholderCardScanner : CardScanner {
-    override val state: StateFlow<ScanState> = MutableStateFlow(ScanState.Idle)
-    override suspend fun scanNow(force: Boolean): ScanSummary = ScanSummary()
-    override fun requestScan(force: Boolean) = Unit
-    override suspend fun reprocess(cardId: Long): Boolean = false
-    override fun schedulePeriodicScan() = Unit
+    ): CardScanner {
+        val scanner = DefaultCardScanner(
+            context = context,
+            settingsRepository = settingsRepository,
+            folderManager = folderManager,
+            cardRepository = cardRepository,
+            cardParser = cardParser,
+            ocrEngine = ocrEngine,
+        )
+        NewImageWatcher(context) { scanner.requestScan() }.attach()
+        return scanner
+    }
 }
