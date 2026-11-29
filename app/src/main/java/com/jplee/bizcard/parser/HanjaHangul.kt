@@ -32,11 +32,11 @@ internal object HanjaHangul {
         "广域" to "광역", "海云台" to "해운대", "海雲台" to "해운대", "海云臺" to "해운대",
     )
 
-    /** 지명 끝에 붙는 행정 단위 한자 (이 글자 다음은 새 낱말로 봐요). */
-    private const val ADMIN_UNITS = "道市郡區区邑面洞里路街"
+    /** 지명 끝에 붙는 행정 단위 한자 (이 글자 다음은 새 낱말로 봐요). 주소 띄어쓰기(AddressReading)도 써요. */
+    const val ADMIN_UNITS = "道市郡區区邑面洞里路街"
 
     /** 지명 끝에 붙는 행정 단위 한글 (한글 지명 바로 뒤에 한자가 붙어 와도 새 낱말로 봐요: 강남구論峴洞). */
-    private const val HANGUL_ADMIN_UNITS = "시도군구읍면동리로길"
+    const val HANGUL_ADMIN_UNITS = "시도군구읍면동리로길"
 
     private class Table(val primary: CharArray, val alternates: Map<Char, String>, val count: Int, val source: String)
 

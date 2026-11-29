@@ -12,7 +12,7 @@ import com.jplee.bizcard.domain.model.ParsedCardFields
  */
 object ParserCases {
 
-    class Case(val name: String, val text: String, val expected: ParsedCardFields, private val lines: List<OcrLine>) {
+    class Case(val name: String, val text: String, val expected: ParsedCardFields, val lines: List<OcrLine>) {
         /** heights가 있으면 줄마다 글자 높이를 주고(OcrLine.bottom), 없으면 lines를 비워 text로 파싱하게 해요. */
         fun toOcrResult(): OcrResult = OcrResult(text, lines)
 
@@ -217,40 +217,166 @@ object ParserCases {
             L("다온 시스템", 90, 70, 324, 122), L("류시안", 90, 200, 306, 280), L("대리", 414, 200, 479, 236), L("M. 010-0000-3601", 90, 440, 360, 460), L("T. 02-0000-3602", 90, 472, 342, 492), L("F. 02-0000-3603", 90, 504, 367, 526), L("E. sian@example.com", 90, 538, 414, 558), L("www.example.com", 90, 570, 387, 592), L("금 E볶표 12", 90, 700, 328, 744)),
     )
 
-    /** 위 카드 중 한자 주소가 있는 16장: scan이 중국어 인식기의 한자를 합쳐 넘긴 경우(쓰레기 주소 줄 → 인쇄한 한자 줄). */
-    val probeHanja: List<Case> = listOf(
-        probe("p03 한자 합침: 京畿道 城南市 盆唐區 板橋驛路 235", ParsedCardFields(name = "김가람", company = "주식회사가상누리", department = "전략기획팀", jobTitle = "팀장", mobile = "010-0000-9012", phone = "02-0000-3456", email = "garam_lee@example.co.kr", address = "경기도 성남시 분당구 판교역로 235"),
-            L("주식회사 가상 누리", 90, 70, 450, 120), L("김 가람", 90, 210, 306, 290), L("팀장", 388, 210, 453, 246), L("전략기획팀", 90, 330, 234, 362), L("H.P) 010-0000-9012", 90, 450, 549, 480), L("Tel : 02)0000-3456", 90, 500, 522, 530), L("E. garam_lee@example.co.kr", 90, 550, 765, 580), L("京畿道 城南市 盆唐區 板橋驛路 235", 90, 740, 630, 770)),
-        probe("p04 한자 합침: 서울特別市 龍山區 漢江大路 23", ParsedCardFields(name = "이도윤", company = "(주)가상누리", department = "AI플랫폼연구소", jobTitle = "책임연구원", mobile = "010-0000-7890", phone = "070-0000-4444", email = "doyun@example.kr", address = "서울특별시 용산구 한강대로 23"),
-            L("(주)가상누리", 90, 70, 405, 120), L("이도윤", 90, 210, 306, 290), L("책임연구원", 445, 210, 598, 244), L("AI플랫폼연구소", 90, 330, 320, 362), L("010 0000 7890", 90, 450, 387, 480), L("직통 070-0000-4444", 90, 500, 495, 530), L("Email: doyun@example.kr", 90, 550, 684, 580), L("서울特別市 龍山區 漢江大路 23", 90, 740, 549, 770)),
-        probe("p05 한자 합침: 京畿道 金浦市 ○○路 7", ParsedCardFields(name = "최하들", company = "가상누리주식회사", department = "경영지원본부", jobTitle = "부장", mobile = "010-0000-5678", phone = "031-000-2222", fax = "031-000-3333", email = "haneul.choi@example.com", address = "경기도 김포시 ○○로 7"),
-            L("가상누리 주식회사", 90, 70, 436, 118), L("최", 90, 195, 180, 285), L("하 들", 250, 195, 660, 285), L("부장", 543, 195, 608, 231), L("Haneul Choi", 90, 320, 360, 350), L("경영지원본부", 90, 370, 252, 400), L("MO10.0000.5678", 90, 470, 468, 500), L("TEL 031-000-2222 FAX 031-000-3333", 90, 520, 900, 550), L("HANEUL.CHOI@EXAMPLE.COM", 90, 570, 711, 600), L("京畿道 金浦市 ○○路 7", 90, 740, 441, 770)),
-        probe("p06 한자 합침: 서울特別市 江南區 論峴洞 45", ParsedCardFields(name = "정민준", company = "Exam ple가상누리", department = "플랫폼개 발팀", jobTitle = "선임", mobile = "010-0000-1111", phone = "02-0000-1234", email = "gar.am@example.com", website = "www.example.co.kr", address = "서울특별시 강남구 논현동 45"),
-            L("Exam ple 가상누리", 90, 70, 625, 124), L("정 민준", 90, 210, 306, 290), L("Minjun Jung", 421, 210, 727, 244), L("플랫폼개 발팀 선임", 90, 330, 320, 362), L("+82 10-0000-1111", 90, 450, 495, 480), L("T. 02-0000-1234", 90, 500, 468, 530), L("gar.am@example.com", 90, 550, 576, 580), L("WwW.example.co.kr", 90, 600, 549, 630), L("서울特別市 江南區 論峴洞 45", 90, 740, 522, 770)),
-        probe("p07 한자 합침: 仁川廣域市 延壽區 松島洞 12", ParsedCardFields(name = "강예린", company = "가상리", jobTitle = "디자이너", mobile = "010-0000-7001", phone = "1588-0000", email = "yerin@example.com", address = "인천광역시 연수구 송도동 12"),
-            L("가", 90, 60, 154, 124), L("상", 298, 60, 362, 124), L("리", 714, 60, 778, 124), L("강예린", 90, 210, 306, 290), L("디자이너", 417, 210, 539, 244), L("브랜드리자인 림", 90, 330, 292, 362), L("대표 1588-0000", 90, 450, 387, 480), L("M 010-0000-7001", 90, 500, 468, 530), L("yerin@example.com", 90, 550, 549, 580), L("仁川廣域市 延壽區 松島洞 12", 90, 740, 522, 770)),
-        probe("p08 한자 합침: 서울特別市 江南區 驛三洞 123-45", ParsedCardFields(name = "조하준", company = "에시상사", department = "해외영업부", jobTitle = "차장", mobile = "010-0000-8001", phone = "02-0000-8002", email = "hajun@example.com", address = "서울특별시 강남구 역삼동 123-45"),
-            L("에시상사", 90, 70, 263, 118), L("조하준", 90, 200, 306, 280), L("차장", 360, 200, 425, 236), L("해외영업부", 90, 320, 234, 352), L("M. 010-0000-8001", 90, 450, 495, 480), L("T. 02-0000-8002", 90, 500, 468, 530), L("E. hajun@example.com", 90, 550, 603, 580), L("서울特別市 江南區 驛三洞 123-45", 90, 740, 630, 770)),
-        probe("p09 한자 합침: 釜山廣域市 海雲臺區 中洞 1", ParsedCardFields(name = "윤지우", company = "주식회사다온시스템", department = "기술지원팀", jobTitle = "과장", mobile = "010-0000-8101", phone = "051-000-8102", fax = "051-000-8103", email = "jiwoo@example.co.kr", address = "부산광역시 해운대구 중동 1"),
-            L("주식회사 다온시스템", 90, 70, 479, 118), L("윤지우", 90, 200, 306, 280), L("과장", 360, 200, 425, 236), L("기술지원팀", 90, 320, 234, 352), L("Mobile 010-0000-8101", 90, 450, 603, 480), L("Tel 051-000-8102", 90, 500, 495, 530), L("Fax 051-000-8103", 90, 550, 495, 580), L("jiwoo@example.co.kr", 90, 600, 603, 630), L("釜山廣域市 海雲臺區 中洞 1", 90, 740, 495, 770)),
-        probe("p10 한자 합침: 주소: 京畿道 城南市 盆唐區 板橋驛路 235", ParsedCardFields(name = "장서준", company = "가온테크주식회사", department = "솔루션사업부", jobTitle = "대리", mobile = "010-0000-8201", phone = "031-000-8202", email = "seojun@example.kr", website = "www.example.kr", address = "경기도 성남시 분당구 판교역로 235"),
-            L("가온테크 주식회사", 90, 70, 436, 118), L("장서준", 90, 200, 306, 280), L("대리", 360, 200, 425, 236), L("솔루션사업부", 90, 320, 263, 352), L("M010-0000-8201", 90, 450, 468, 480), L("T 031-000-8202", 90, 500, 441, 530), L("seojun@example.kr", 90, 550, 549, 580), L("www.example.kr", 90, 600, 468, 630), L("주소: 京畿道 城南市 盆唐區 板橋驛路 235", 90, 740, 738, 770)),
-        probe("p11 한자 합침: 서울特別市 龍山區 漢江大路 23", ParsedCardFields(name = "임나래", company = "한빛가상주식회사", jobTitle = "실장", mobile = "010-0000-8301", phone = "02-0000-8302", fax = "02-0000-8303", email = "narae@example.com", address = "서울특별시 용산구 한강대로 23"),
-            L("한빛가상 주식회사", 90, 70, 436, 118), L("임나래", 90, 200, 306, 280), L("실장", 360, 200, 425, 236), L("디자인센 러", 90, 320, 234, 352), L("M. 010-0000-8301", 90, 450, 495, 480), L("T. 02-0000-8302", 90, 500, 468, 530), L("F. 02-0000-8303", 90, 550, 468, 580), L("naraeCexample.com", 90, 600, 549, 630), L("서울特別市 龍山區 漢江大路 23", 90, 740, 549, 770)),
-        probe("p12 한자 합침: 仁川廣域市 延壽區 松島洞 12", ParsedCardFields(name = "한도현", company = "(주)누리소프트", department = "연구개발본부", jobTitle = "수석", mobile = "010-0000-8401", phone = "032-000-8402", email = "dohyun@example.com", address = "인천광역시 연수구 송도동 12"),
-            L("(주)누리소프트", 90, 70, 436, 118), L("한도현", 90, 200, 306, 280), L("수석", 358, 200, 423, 236), L("연구개발본부", 90, 320, 263, 352), L("M 010-0000-8401", 90, 450, 443, 478), L("T 032-000-8402", 90, 495, 418, 523), L("dohyun@example.com", 90, 540, 544, 568), L("仁川廣域市 延壽區 松島洞 12", 90, 760, 407, 782)),
-        probe("p13 한자 합침: 서울特別市 강남구 論峴洞 45, 가상빌딩 3층", ParsedCardFields(name = "오수아", company = "예시물산", department = "마케팅팀", jobTitle = "매니저", mobile = "010-0000-8501", phone = "02-0000-8502", email = "sua@example.com", address = "서울특별시 강남구 논현동 45, 가상빌딩 3층"),
-            L("예시물산", 90, 70, 277, 122), L("오수아", 90, 200, 306, 280), L("매니저", 358, 200, 455, 236), L("마케팅팀", 90, 320, 205, 352), L("M 010-0000-8501", 90, 450, 468, 480), L("T 02-0000-8502", 90, 500, 441, 530), L("sua@example.com", 90, 550, 495, 580), L("서울特別市 강남구 論峴洞 45, 가상빌딩 3층", 90, 740, 765, 770)),
-        probe("p14 한자 합침: 京畿道 城南市 盆唐區 板橋驛路 235", ParsedCardFields(name = "송다온", company = "(株)가상누리", department = "경영기획실", jobTitle = "이사", mobile = "010-0000-8601", phone = "02-0000-8602", email = "daon@example.co.kr", address = "경기도 성남시 분당구 판교역로 235"),
-            L("(株)가상누리", 90, 70, 349, 118), L("송다온", 90, 200, 306, 280), L("이사", 360, 200, 425, 236), L("경영기획실", 90, 320, 234, 352), L("M. 010-0000-8601", 90, 450, 441, 476), L("T. 02-0000-8602", 90, 492, 418, 518), L("daon@example.co.kr", 90, 534, 511, 560), L("京畿道 城南市 盆唐區 板橋驛路 235", 90, 760, 450, 780)),
-        probe("p25 한자 합침: 서울特別市 江南區 驛三洞 123-45", ParsedCardFields(name = "김가람", company = "(주)가상누리", department = "기획팀", jobTitle = "과장", mobile = "010-0000-5678", phone = "02-0000-1234", email = "garam@example.com", address = "서울특별시 강남구 역삼동 123-45"),
-            L("(주) 가상누리", 90, 70, 392, 118), L("김가람", 90, 200, 306, 280), L("과장", 358, 200, 423, 236), L("기획팀", 90, 320, 176, 352), L("T. 02-0000-1234", 90, 450, 443, 478), L("M 010.0000.5678", 90, 495, 443, 523), L("GARAM@EXAMPLE.COM", 90, 540, 518, 568), L("서울特別市 江南區 驛三洞 123-45", 90, 730, 594, 758)),
-        probe("p26 한자 합침: 京畿道 城南市 盆唐區 板橋驛路 235", ParsedCardFields(name = "김가람", company = "주식회사가상누리", department = "총무팀", jobTitle = "대리", mobile = "010-0000-2601", phone = "02-0000-2602", fax = "02-0000-2603", email = "garam@example.com", address = "경기도 성남시 분당구 판교역로 235"),
-            L("주식회사 가상 누리", 90, 70, 436, 118), L("김가람", 90, 200, 306, 280), L("대리", 415, 200, 480, 236), L("총무팀", 90, 320, 176, 352), L("휴대폰 010-0000-2601", 90, 450, 493, 478), L("전화 02-0000-2602", 90, 495, 443, 523), L("백스 02-0000-2603", 90, 540, 443, 568), L("garam@example,com", 90, 590, 427, 612), L("京畿道 城南市 盆唐區 板橋驛路 235", 90, 740, 594, 768)),
-        probe("q05 한자 합침: 京畿道 城南市 盆唐區 板橋驛路 235", ParsedCardFields(name = "정하준", company = "(주)가상누리", jobTitle = "과장", mobile = "010-0000-3501", phone = "031-000-3502", email = "hajunjung@example.com", address = "경기도 성남시 분당구 판교역로 235"),
-            L("(주)가상누리", 90, 70, 392, 118), L("정하준", 90, 200, 306, 280), L("과장", 358, 200, 423, 236), L("M010-0000-3501", 90, 400, 468, 430), L("TEL. 031-000-3502", 90, 450, 522, 480), L("hajunjung @example.com", 90, 500, 657, 530), L("京畿道 城南市 盆唐區 板橋驛路 235", 90, 700, 882, 744)),
-        probe("q06 한자 합침: 仁川廣域市 延壽區 松島洞 12", ParsedCardFields(name = "류시안", company = "다온시스템", jobTitle = "대리", mobile = "010-0000-3601", phone = "02-0000-3602", fax = "02-0000-3603", email = "sian@example.com", website = "www.example.com", address = "인천광역시 연수구 송도동 12"),
-            L("다온 시스템", 90, 70, 324, 122), L("류시안", 90, 200, 306, 280), L("대리", 414, 200, 479, 236), L("M. 010-0000-3601", 90, 440, 360, 460), L("T. 02-0000-3602", 90, 472, 342, 492), L("F. 02-0000-3603", 90, 504, 367, 526), L("E. sian@example.com", 90, 538, 414, 558), L("www.example.com", 90, 570, 387, 592), L("仁川廣域市 延壽區 松島洞 12", 90, 700, 724, 744)),
+    /** 탐사 34장 가운데 한자 주소 명함 16장(나머지 18장은 한글 주소). */
+    val PROBE_HANJA_IDS: Set<String> = setOf(
+        "p03", "p04", "p05", "p06", "p07", "p08", "p09", "p10", "p11", "p12", "p13", "p14", "p25", "p26", "q05", "q06",
+    )
+
+    /** 한국어 인식기가 한자 주소 줄을 통째로 빠뜨린 카드(탐사 p07·p09): scan이 글자 없는 줄에 후보만 붙여 넣어요. */
+    private val DROPPED_ADDRESS_LINE = setOf("p07", "p09")
+
+    fun probeId(case: Case): String = case.name.substringBefore(' ')
+
+    /**
+     * 탐사 카드 [id]의 한국어 결과에 다른 인식기 후보를 붙인 2차 입력. 주소 줄(마지막 줄)에 [readings]를 붙이고,
+     * 주소 줄이 없는 카드는 인쇄 자리에 글자 없는 줄을 넣어요. [others]는 다른 줄(번호 = 줄 순서)에 붙일 후보예요:
+     * 파서가 그 후보를 이름·회사·연락처에 쓰지 않는지 확인해요. 기대값은 주소만 바뀌어요.
+     */
+    private fun withReadings(id: String, note: String, address: String, vararg readings: String, others: Map<Int, String> = emptyMap()): Case {
+        val base = probeCards.first { it.name == id || it.name.startsWith("$id ") }
+        val lines = base.lines.mapIndexed { i, line -> others[i]?.let { line.copy(alternatives = listOf(it)) } ?: line }.toMutableList()
+        if (id in DROPPED_ADDRESS_LINE) {
+            lines += OcrLine("", 90, 740, 600, 770, alternatives = readings.toList())
+        } else {
+            lines[lines.lastIndex] = lines.last().copy(alternatives = readings.toList())
+        }
+        return Case("$id 후보: $note", base.text, base.expected.copy(address = address), lines)
+    }
+
+    /**
+     * 한자 주소 16장의 2차 입력(v1.1 후보 검증). 한국어 text는 탐사 원문 그대로(쓰레기 주소 줄)이고, 후보는
+     * [중국어 단독 읽기, 한국어·중국어를 섞은 읽기] 순서예요.
+     * - 섞은 읽기는 Checker 4차(qa-checker-4.md 3번 표)의 "1.1.0 원문(합친 줄)" 관찰값이에요.
+     * - 중국어 단독 읽기는 관찰값으로 만든 가정이에요: 합친 줄에 들어온 한자는 그대로(오인식 京最道·論幌洞·量 포함),
+     *   신뢰도가 낮아 버려진 한자는 인쇄한 대로 읽었다고 가정했고, 인쇄된 한글은 중국어 인식기가 비슷한 한자로 잘못 읽어요
+     *   (서울 → 对鲁, 기기 테스트 관찰). 글자 사이 띄어쓰기는 없어요. p05의 ○○는 영문 O로, p14(흐림)는 京을 宗으로 읽었다고 가정했어요.
+     * 기대값: 사전으로 맞출 수 있으면 정확한 주소, 아니면 빈칸. 틀린 시도·시군구는 없어야 해요.
+     */
+    val probeHanja: List<Case> by lazy {
+        listOf(
+            withReadings("p03", "버려진 京畿道·板橋驛路를 중국어 단독 읽기로", "경기도 성남시 분당구 판교역로 235",
+                "京畿道城南市盆唐區板橋驛路235", "城南市 盆唐區 235"),
+            withReadings("p04", "서量特別市 → 서울특별시(한 글자 바로잡기)", "서울특별시 용산구 한강대로 23",
+                "对量特別市龍山區漢江大路23", "서量特別市 龍山區漢江大路23", others = mapOf(1 to "李道允", 4 to "010 0000 7890")),
+            withReadings("p05", "○○路를 OO로 읽음 → 도로 이름 깨짐 → 빈칸", "",
+                "京畿道金浦市OO路7", "京畿道金浦市 OOF을 7"),
+            withReadings("p06", "論峴洞을 論幌洞으로 읽음(동 이름은 사전 밖이라 그대로)", "서울특별시 강남구 논황동 45",
+                "对鲁特別市江南區論幌洞45", "서울B과 江南區論幌洞 45"),
+            withReadings("p07", "한국어가 빠뜨린 줄", "인천광역시 연수구 송도동 12",
+                "仁川廣域市延壽區松島洞12"),
+            withReadings("p08", "서울#케라 → 서울특별시", "서울특별시 강남구 역삼동 123-45",
+                "对鲁特別市江南區驛三洞123-45", "서울#케라 江南區驛三洞123-45"),
+            withReadings("p09", "한국어가 빠뜨린 줄", "부산광역시 해운대구 중동 1",
+                "釜山廣域市海雲臺區中洞1"),
+            withReadings("p10", "주소 표지 + 중국어 단독 읽기", "경기도 성남시 분당구 판교역로 235",
+                "子仝:京畿道城南市盆唐區板橋驛路235"),
+            withReadings("p11", "서울페라 → 서울특별시(D4)", "서울특별시 용산구 한강대로 23",
+                "对鲁特別市龍山區漢江大路23", "서울페라 龍山區漢江大路23",
+                others = mapOf(0 to "韓光加上株式會社", 1 to "任那來", 3 to "設計中心", 4 to "M.010-0000-8301", 7 to "narae@example.com")),
+            withReadings("p12", "붙은 한자 띄우기(D3)", "인천광역시 연수구 송도동 12",
+                "仁川廣域市延壽區松島洞12", "仁川廣域市 延壽區松島洞 12"),
+            withReadings("p13", "중국어 단독은 시군구가 깨져 버림, 섞은 읽기만 맞음", "서울 강남구 논현동 45, 가상빌딩 3층",
+                "对鲁特別市江甫九論峴洞45,加上明目3层", "서울 강남구 論峴洞 45, 가상빌딩 3층"),
+            withReadings("p14", "흐림: 京을 宗으로 → 경기도(한 글자 바로잡기)", "경기도 성남시 분당구 판교역로 235",
+                "宗畿道城南市盆唐區板橋驛路235"),
+            withReadings("p25", "서울웨과 → 서울특별시(D4)", "서울특별시 강남구 역삼동 123-45",
+                "对鲁特別市江南區驛三洞123-45", "서울웨과 江南區驛三洞 123-45"),
+            withReadings("p26", "京最道 → 경기도(한 글자 바로잡기)", "경기도 성남시 분당구 판교역로 235",
+                "京最道城南市盆唐區板橋驛路235", "京最道城南市 235"),
+            withReadings("q05", "섞은 읽기는 쓰레기가 남아 버리고 중국어 단독 읽기로", "경기도 성남시 분당구 판교역로 235",
+                "京畿道城南市盆唐區板橋驛路235", "京畿道城南市 盆唐區 #지름 235",
+                others = mapOf(1 to "鄭夏俊", 4 to "TEL.031-000-3502", 5 to "hajun.jung@example.com")),
+            withReadings("q06", "섞은 읽기는 도로·동이 없어 버리고 중국어 단독 읽기로", "인천광역시 연수구 송도동 12",
+                "仁川廣域市延壽區松島洞12", "금 延壽區 12"),
+        )
+    }
+
+    /**
+     * 관찰값만 쓴 보수적인 2차 입력: 한국어 text + Checker 4차에서 실제로 본 섞은 읽기(qa-checker-4.md 3번 표 "합친 줄") 하나.
+     * 중국어 단독 읽기 가정이 없어서, 중국어 인식기가 4차 때만큼만 읽을 때의 아래쪽 기대치예요.
+     * 섞은 읽기가 관찰되지 않은 카드(p07·p09·p10·p13·p14)는 빠져요.
+     */
+    val probeHanjaObserved: List<Case> by lazy {
+        listOf(
+            withReadings("p03", "관찰값만: 도로 없음 → 빈칸", "", "城南市 盆唐區 235"),
+            withReadings("p04", "관찰값만: 서量特別市 → 서울특별시", "서울특별시 용산구 한강대로 23", "서量特別市 龍山區漢江大路23"),
+            withReadings("p05", "관찰값만: OOF을 → 빈칸", "", "京畿道金浦市 OOF을 7"),
+            withReadings("p06", "관찰값만: 論幌洞은 그대로", "서울특별시 강남구 논황동 45", "서울B과 江南區論幌洞 45"),
+            withReadings("p08", "관찰값만: 서울#케라 → 서울특별시", "서울특별시 강남구 역삼동 123-45", "서울#케라 江南區驛三洞123-45"),
+            withReadings("p11", "관찰값만: 서울페라 → 서울특별시", "서울특별시 용산구 한강대로 23", "서울페라 龍山區漢江大路23"),
+            withReadings("p12", "관찰값만: 띄어쓰기", "인천광역시 연수구 송도동 12", "仁川廣域市 延壽區松島洞 12"),
+            withReadings("p25", "관찰값만: 서울웨과 → 서울특별시", "서울특별시 강남구 역삼동 123-45", "서울웨과 江南區驛三洞 123-45"),
+            withReadings("p26", "관찰값만: 도로 없음 → 빈칸", "", "京最道城南市 235"),
+            withReadings("q05", "관찰값만: #지름 → 빈칸", "", "京畿道城南市 盆唐區 #지름 235"),
+            withReadings("q06", "관찰값만: 도로 없음 → 빈칸", "", "금 延壽區 12"),
+        )
+    }
+
+    /** 한글 주소 18장에 (원래는 붙지 않을) 후보를 모든 줄에 붙여도 결과가 같아야 해요(한글 주소는 한국어 text 규칙 그대로). */
+    val probeHangulWithReadings: List<Case> by lazy {
+        probeCards.filter { probeId(it) !in PROBE_HANJA_IDS }.map { base ->
+            Case("${base.name} + 모든 줄에 후보", base.text, base.expected,
+                base.lines.map { it.copy(alternatives = listOf("京畿道城南市盆唐區板橋驛路235", "对鲁特別市江南區論峴洞45")) })
+        }
+    }
+
+    private fun reading(name: String, text: String, address: String, vararg readings: String): Case =
+        Case(name, text, ParsedCardFields(address = address), listOf(OcrLine(text, alternatives = readings.toList())))
+
+    /** 후보 검증 규칙(B·C): 바로잡기, 버리기, 짝 검사, 띄어쓰기, 옛 이름·새 이름 */
+    val readingRules: List<Case> = listOf(
+        // 바로잡기와 시도 채우기
+        reading("서量特別市 → 서울특별시", "서울케과 끓E t 23", "서울특별시 용산구 한강대로 23", "서量特別市 龍山區漢江大路23"),
+        reading("京最道 → 경기도", "", "경기도 성남시 분당구 판교역로 235", "京最道城南市盆唐區板橋驛路235"),
+        reading("시도가 두 글자 다름 → 버리고 시군구로 채움", "", "서울특별시 강남구 논현동 45", "对鲁特別市江南區論峴洞45"),
+        reading("서량시 + 용산구 → 서울시(서산시 아님)", "", "서울시 용산구 한강대로 23", "서량시 龍山區 漢江大路 23"),
+        reading("성넘시 분당구 → 성남시", "", "경기도 성남시 분당구 판교역로 235", "京畿道 성넘시 盆唐區 板橋驛路 235"),
+        // 빈칸이 맞는 경우(틀린 시도·시군구를 저장하지 않음)
+        reading("번지 앞에 도로·동 없음 → 빈칸", "", "", "对鲁特別市江南區 45"),
+        reading("시군구가 한 글자 차이로 여럿(강북·강남·강서·강동) → 빈칸", "", "", "서울特別市 江甫區 論峴洞 45"),
+        reading("시도·시군구 짝 안 맞음 → 빈칸", "", "", "釜山廣域市 江南區 論峴洞 45"),
+        reading("시·일반구 짝 안 맞음 → 빈칸", "", "", "京畿道 水原市 盆唐區 板橋驛路 235"),
+        reading("시도만 두 글자 다르고 시군구 없음 → 빈칸", "", "", "对鲁特別市 가상路 7"),
+        reading("서량시만(서울시·서산시 둘 다 한 글자 차이) → 빈칸", "", "", "서량시 漢江大路 23"),
+        reading("경최도만(짝 지을 시군구 없음) → 빈칸", "", "", "京最道 가상路 7"),
+        reading("사전에 없는 시 → 빈칸", "", "", "京畿道 架空市 가상路 7"),
+        reading("도로 자리에 쓰레기 → 빈칸", "", "", "京畿道城南市 盆唐區 #지름 235"),
+        reading("쓰레기만 → 빈칸", "주소: 귀 R가즘튜 235", "", "主所: 鬼R加 235"),
+        // 쓰레기 토큰 버리기(D4)
+        reading("서울페라 → 서울특별시", "서울페라 끓E법 L 23", "서울특별시 용산구 한강대로 23", "서울페라 龍山區漢江大路23"),
+        reading("서울 B과 용산구 → B과 버림", "", "서울 용산구 한강대로 23", "서울 B과 龍山區 漢江大路 23"),
+        reading("앞 쓰레기 버림", "", "성남시 분당구 판교역로 235", "짜과 城南市 盆唐區 板橋驛路 235"),
+        reading("서울대로는 도로 이름(시도로 자르지 않음)", "", "", "서울대로 23"),
+        // 띄어쓰기(D3)
+        reading("붙은 한자 띄우기", "", "인천광역시 연수구 송도동 12", "仁川廣域市延壽區松島洞12"),
+        reading("九里市는 한 낱말", "", "경기도 구리시 인창동 12", "京畿道九里市仁倉洞12"),
+        reading("鍾路區 鍾路", "", "서울특별시 종로구 종로 1", "서울特別市鍾路區鍾路1"),
+        reading("道林洞의 道는 지명 첫 글자", "", "서울특별시 영등포구 도림동 12", "서울特別市永登浦區道林洞12"),
+        reading("줄임말 시도 + 시군구", "", "서울 강남구 논현동 45", "서울江南區論峴洞45"),
+        reading("일반구", "", "경기도 수원시 영통구 광교로 12", "京畿道水原市靈通區光敎路12"),
+        reading("번지 뒤 건물·층", "", "서울특별시 강남구 논현동 45, 가상빌딩 3층", "서울特別市江南區論峴洞45, 가상빌딩 3層"),
+        // 옛 이름·새 이름
+        reading("군위군(대구, 2023 편입 후)", "", "대구광역시 군위군 군위읍 중앙로 12", "大邱廣域市 軍威郡 軍威邑 中央路 12"),
+        reading("군위군(경상북도, 옛 주소)", "", "경상북도 군위군 군위읍 중앙로 12", "慶尙北道 軍威郡 軍威邑 中央路 12"),
+        reading("인천 영종구(2026 신설)", "", "인천광역시 영종구 공항로 272", "仁川廣域市 永宗區 空港路 272"),
+        reading("인천 중구(옛 주소)", "", "인천광역시 중구 공항로 272", "仁川廣域市 中區 空港路 272"),
+        reading("전남광주통합특별시(2026 출범)", "", "전남광주통합특별시 광산구 가상로 12", "全南光州統合特別市 光山區 가상路 12"),
+        reading("광주광역시(옛 주소)", "", "광주광역시 광산구 가상로 12", "光州廣域市 光山區 가상路 12"),
+        reading("강원도(옛 이름) 춘천시", "", "강원도 춘천시 가상로 12", "江原道 春川市 가상路 12"),
+        reading("세종특별자치시(시군구 없음)", "", "세종특별자치시 한누리대로 2130", "世宗特別自治市 한누리大路 2130"),
+        // 후보는 주소에만 써요
+        Case("글자 없는 줄의 후보는 이름에 쓰지 않음", "가상누리", ParsedCardFields(company = "가상누리"),
+            listOf(OcrLine("가상누리", 60, 30, 300, 80), OcrLine("", 60, 120, 300, 200, alternatives = listOf("金佳藍")))),
+        Case("번지 숫자 없는 줄(회사)의 후보는 보지 않음", "가상누리\n김가람",
+            ParsedCardFields(name = "김가람", company = "가상누리"),
+            listOf(OcrLine("가상누리", 60, 30, 300, 80, alternatives = listOf("京畿道城南市盆唐區板橋驛路235")), OcrLine("김가람", 60, 120, 300, 200))),
+        Case("연락처 줄의 후보는 보지 않음", "T. 02-0000-1234", ParsedCardFields(phone = "02-0000-1234"),
+            listOf(OcrLine("T. 02-0000-1234", alternatives = listOf("京畿道城南市盆唐區板橋驛路235")))),
+        Case("한글 주소가 맞으면 후보를 보지 않음", "서울특별시 중구 세종대로 110",
+            ParsedCardFields(address = "서울특별시 중구 세종대로 110"),
+            listOf(OcrLine("서울특별시 중구 세종대로 110", alternatives = listOf("京畿道城南市盆唐區板橋驛路235")))),
+        Case("후보 주소 뒤 건물 줄", "", ParsedCardFields(address = "경기도 성남시 분당구 판교역로 235 가상빌딩 3층"),
+            listOf(OcrLine("", alternatives = listOf("京畿道城南市盆唐區板橋驛路235")), OcrLine("가상빌딩 3층"))),
     )
 
     /** 요청 1~3의 경계·회귀 케이스 (가상 값) */
@@ -373,9 +499,27 @@ object ParserCases {
             "주소: 귀 R가즘튜 235",
             ParsedCardFields(company = "Example Corp", address = "귀 R가즘튜 235"),
         ),
+        RefineCase(
+            "붙은 한자 주소 띄우기",
+            ParsedCardFields(address = "서울特別市 龍山區漢江大路23"),
+            "",
+            ParsedCardFields(address = "서울특별시 용산구 한강대로 23"),
+        ),
     )
 
-    val all: List<Case> = synthetic + hangulAdjacent + probe + rules + probeCards + probeHanja
+    val all: List<Case> = synthetic + hangulAdjacent + probe + rules + probeCards + probeHanja + probeHanjaObserved +
+        probeHangulWithReadings + readingRules
+
+    /**
+     * 다른 인식기 후보 요청(wantsAlternativeReadings)이 탐사 34장에서 기대와 다른 카드. 한국어 결과(1차)로 물어요.
+     * 기대: 한자 주소 16장은 true, 한글 주소 18장은 false(한 번만 인식해 속도를 지켜요).
+     */
+    fun wantsAlternativeMismatches(parser: CardParser): List<String> = probeCards.mapNotNull { case ->
+        val result = case.toOcrResult()
+        val wanted = parser.wantsAlternativeReadings(result, parser.parse(result))
+        val expected = probeId(case) in PROBE_HANJA_IDS
+        if (wanted == expected) null else "${case.name}: 기대 $expected, 실제 $wanted"
+    }
 
     /**
      * parser 패키지에서 정적 Regex 필드를 가진 클래스. 기기 테스트가 이 클래스들을 초기화해 정규식이 ICU에서
@@ -386,6 +530,7 @@ object ParserCases {
         "com.jplee.bizcard.parser.ParserDictionaries",
         "com.jplee.bizcard.parser.ContactReaderKt",
         "com.jplee.bizcard.parser.AddressCheck",
+        "com.jplee.bizcard.parser.AddressReadingKt",
     )
 
     /** 기대값과 다른 케이스를 설명 문자열로 돌려줘요. 파싱 중 예외/오류(초기화 실패 포함)도 실패로 담아요. */

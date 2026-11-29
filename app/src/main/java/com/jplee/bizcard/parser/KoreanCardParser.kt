@@ -17,7 +17,7 @@ import kotlin.math.abs
  * - \s 는 ICU에서 NBSP·전각 공백까지 포함하므로, parse()에서 모든 공백 문자를 ' '로 바꾼 뒤 매칭해요.
  * - (?x) 같은 플래그는 쓰지 않아요. 재발 방지 검사: RegexPortabilityTest
  */
-private val addressLabel = Regex("""(?i)^(?:주소\s*[.:]?|address(?![a-z0-9_])\s*[.:]?|add(?![a-z0-9_])\s*[.:]?|a[.:])\s*""")
+internal val addressLabel = Regex("""(?i)^(?:주소\s*[.:]?|address(?![a-z0-9_])\s*[.:]?|add(?![a-z0-9_])\s*[.:]?|a[.:])\s*""")
 private val addressPattern = Regex("""(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|경북|경남|전북|전남|제주|[가-힣]+[시군구])\S*\s+.*(?:로|길|동|리|읍|면)\s*[0-9]""")
 private val addressExtra = Regex("""^(?:[A-Za-z0-9_가-힣 -]*(?:빌딩|타워|센터)\s*)?(?:지하\s*)?[0-9]+(?:층|호|동|F).*|^[가-힣A-Za-z]+(?:빌딩|타워)$""")
 private val words = Regex("""[\s|,/]+""")
@@ -28,7 +28,7 @@ private val logoPattern = Regex("""[A-Z][A-Z0-9 &-]{2,}""")
 private val emptyParens = Regex("""[(（]\s*[)）]""")
 
 /** 모든 유니코드 공백(NBSP, 전각 공백, 줄 구분자 등)을 ' '로 바꿔 ICU와 OpenJDK의 \s·\S·. 해석 차이를 없애요. */
-private fun normalizeSpaces(text: String): String =
+internal fun normalizeSpaces(text: String): String =
     if (text.none { it != ' ' && (it.isWhitespace() || it == '\u0085') }) {
         text
     } else {
@@ -78,25 +78,49 @@ class KoreanCardParser : CardParser {
     override val version: Int get() = VERSION
 
     override fun parse(result: OcrResult): ParsedCardFields {
-        val lines = result.lines.map { it.copy(text = normalizeSpaces(it.text)) }.filter { it.text.isNotBlank() }
-            .ifEmpty {
-                result.text.lineSequence().map(::normalizeSpaces).filter(String::isNotBlank).map { OcrLine(it) }.toList()
-            }
+        val lines = readLines(result)
         val contacts = ContactReader()
         val remaining = mutableListOf<OcrLine>()
         var address = ""
         var inAddress = false
         for (line in lines) {
             val text = line.text.trim()
-            // 한자가 섞인 줄은 한글로 바꿔 본 값으로 주소인지 봐요. 주소 값도 한글로 저장해요(원문은 rawText에 남아요).
+            if (text.isEmpty()) {
+                // 한국어가 통째로 빠뜨린 줄(후보만 있음): 주소로만 써요. 이름·회사·연락처에는 쓰지 않아요.
+                if (address.isEmpty()) {
+                    AddressReading.best(line.alternatives)?.let {
+                        address = it.address
+                        inAddress = true
+                    }
+                }
+                continue
+            }
+            val hasHanja = HanjaHangul.containsHanja(text)
             val probe = HanjaHangul.toHangul(text)
             val clean = probe.replaceFirst(addressLabel, "")
+            val addressLike = clean != probe || addressPattern.containsMatchIn(probe)
+            // 한글만 있는 줄은 1.0부터의 규칙 그대로예요(한글 주소 명함은 결과가 바뀌지 않아요).
+            if (!hasHanja && addressLike && address.isEmpty() && AddressCheck.isPlausible(clean)) {
+                address = clean
+                inAddress = true
+                continue
+            }
+            // 한자가 있거나 다른 인식기 후보가 붙은 줄은 사전으로 검증한 후보만 주소로 써요.
+            // 번지 숫자가 없는 줄(이름·회사·직함)과 연락처 줄은 후보를 보지 않아요.
+            val picked = if (address.isEmpty() && (hasHanja || line.alternatives.isNotEmpty()) &&
+                text.any { it in '0'..'9' } && !ContactReader().read(text)
+            ) {
+                AddressReading.best(listOf(text) + line.alternatives)
+            } else {
+                null
+            }
             when {
-                clean != probe || addressPattern.containsMatchIn(probe) -> {
-                    // 주소답지 않은 후보(OCR이 한자를 엉뚱한 글자로 읽은 줄)는 저장하지 않고 버려요.
-                    inAddress = address.isEmpty() && AddressCheck.isPlausible(clean)
-                    if (inAddress) address = clean
+                picked != null -> {
+                    address = picked.address
+                    inAddress = true
                 }
+                // 주소답지 않은 후보(OCR이 한자를 엉뚱한 글자로 읽은 줄)는 저장하지 않고 버려요.
+                addressLike -> inAddress = false
                 inAddress && addressExtra.matches(probe) -> address += " " + probe
                 else -> {
                     inAddress = false
@@ -175,8 +199,25 @@ class KoreanCardParser : CardParser {
     }
 
     /**
+     * 주소를 못 찾았는데 한자 주소를 놓친 것으로 보이면 true예요(scan이 중국어 인식기 후보를 붙여 다시 parse해요).
+     * - 주소가 이미 있으면 false예요(한글 주소 명함은 한 번만 인식해요, 속도).
+     * - 줄에 후보가 이미 붙어 있으면(2차) false예요.
+     * - 전화·메일·날짜·우편번호가 아닌 번지 숫자가 있고 주소 단서(주소 표지, 행정 단위 끝말, 쓰레기 한글·영문)가 있는 줄이 있으면 true예요
+     *   ([AddressReading.isHintLine]).
+     * - 그런 줄이 없어도 연락처는 읽었는데 주소가 없으면 true예요: 한국어 인식기가 한자 주소 줄을 통째로 빠뜨리는 일이 있어요(탐사 p07·p09).
+     *   주소가 없는 명함도 한 번 더 읽게 되지만, 한글 주소 명함의 속도에는 영향이 없어요([REQUEST_WHEN_ADDRESS_LINE_MISSING]).
+     */
+    override fun wantsAlternativeReadings(result: OcrResult, parsed: ParsedCardFields): Boolean {
+        if (parsed.address.isNotBlank()) return false
+        if (result.lines.any { line -> line.alternatives.any(String::isNotBlank) }) return false
+        if (readLines(result).any { AddressReading.isHintLine(it.text) }) return true
+        return REQUEST_WHEN_ADDRESS_LINE_MISSING &&
+            listOf(parsed.mobile, parsed.phone, parsed.fax, parsed.email).any(String::isNotBlank)
+    }
+
+    /**
      * 이미 저장된 명함 값을 v2 규칙으로 정리해요(앱 업데이트 후 한 번).
-     * - 이름·회사: 한글이 닿은 띄어쓰기 제거(회사는 빈 괄호도 지워요). 주소: 한자를 한글로.
+     * - 이름·회사: 한글이 닿은 띄어쓰기 제거(회사는 빈 괄호도 지워요). 주소: 한자를 한글로 바꾸고 낱말 경계를 띄워요.
      * - 비어 있는 휴대폰·유선·팩스·이메일·웹사이트만 [rawText]를 다시 파싱해 채워요. 이미 다른 칸에 있는 번호는 넣지 않아요.
      * - 그 밖의 필드와 값이 있는 연락처는 그대로예요. 주소가 엉뚱해 보여도 지우지 않아요(사용자가 본 값일 수 있어요).
      * 같은 입력에 두 번 적용해도 결과가 같아요.
@@ -195,7 +236,7 @@ class KoreanCardParser : CardParser {
         return existing.copy(
             name = compactHangulSpaces(existing.name),
             company = normalizeCompany(existing.company),
-            address = HanjaHangul.toHangul(existing.address),
+            address = AddressReading.toHangulSpaced(existing.address),
             mobile = fillNumber(existing.mobile, found?.mobile),
             phone = fillNumber(existing.phone, found?.phone),
             fax = fillNumber(existing.fax, found?.fax),
@@ -207,6 +248,22 @@ class KoreanCardParser : CardParser {
     companion object {
         /** 파서 규칙 버전. 저장된 명함을 다시 정리해야 하는 규칙 변경 때 올려요. */
         const val VERSION = 2
+
+        /** 주소 줄이 아예 없는(한국어가 빠뜨린) 명함도 다른 인식기 후보를 요청할지. false면 주소 단서가 있는 줄이 있을 때만 요청해요. */
+        const val REQUEST_WHEN_ADDRESS_LINE_MISSING = true
+
+        /**
+         * 줄 목록: 글자가 있는 줄과, 글자는 없지만 다른 인식기 후보가 있는 줄(한국어가 빠뜨린 줄)을 읽는 순서 그대로.
+         * 글자가 있는 줄이 하나도 없으면 [OcrResult.text]를 줄로 나눠 써요.
+         */
+        private fun readLines(result: OcrResult): List<OcrLine> {
+            val lines = result.lines.map { line ->
+                line.copy(text = normalizeSpaces(line.text), alternatives = line.alternatives.filter(String::isNotBlank))
+            }
+            if (lines.any { it.text.isNotBlank() }) return lines.filter { it.text.isNotBlank() || it.alternatives.isNotEmpty() }
+            return result.text.lineSequence().map(::normalizeSpaces).filter(String::isNotBlank).map { OcrLine(it) }.toList() +
+                lines.filter { it.alternatives.isNotEmpty() }
+        }
     }
 }
 
