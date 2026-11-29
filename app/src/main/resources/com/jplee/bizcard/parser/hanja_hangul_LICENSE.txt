@@ -1,0 +1,54 @@
+hanja_hangul.tsv — 한자 → 한글 독음표 출처와 라이선스
+
+이 표는 Unicode Unihan 데이터베이스에서 만든 파생 데이터예요.
+- 원본: Unicode Unihan 18.0.0 (Unihan_Readings.txt·Unihan_Variants.txt·Unihan_IRGSources.txt, 2026-07-31)
+  https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip
+  SHA-256 4C93EA9C1F636451729A840978F1667A53886AF37BA854FDCCE109721C63D43E (2026-11-29 내려받음)
+- 사용한 필드: kHangul(대표 독음), kCompatibilityVariant·kTraditionalVariant·kZVariant(kHangul이 없는 글자의 이체자),
+  kKorean(그래도 없을 때 예일 로마자를 한글로 바꿈)
+- 범위: U+4E00–U+9FFF(CJK 통합 한자 기본 영역), U+F900–U+FAFF(CJK 호환 한자)
+- 생성기: app/src/test/java/com/jplee/bizcard/parser/hanja/GenerateHanjaTable.java
+  java app/src/test/java/com/jplee/bizcard/parser/hanja/GenerateHanjaTable.java <Unihan 압축 푼 폴더> app/src/main/resources/com/jplee/bizcard/parser/hanja_hangul.tsv <Unihan.zip>
+- Unihan 원본 파일은 저장소에 넣지 않았어요.
+
+아래는 Unicode 데이터 파일에 적용되는 라이선스 원문이에요(https://www.unicode.org/license.txt).
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.

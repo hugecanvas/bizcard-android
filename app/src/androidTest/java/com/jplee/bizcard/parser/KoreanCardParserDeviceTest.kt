@@ -1,6 +1,7 @@
 package com.jplee.bizcard.parser
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +61,44 @@ class KoreanCardParserDeviceTest {
     @Test
     fun hangulAdjacentLinesParseOnDevice() {
         assertNoMismatch(ParserCases.hangulAdjacent)
+    }
+
+    @Test
+    fun focusedCasesParseOnDevice() {
+        assertNoMismatch(ParserCases.probe)
+    }
+
+    @Test
+    fun ruleCasesParseOnDevice() {
+        assertNoMismatch(ParserCases.rules)
+    }
+
+    @Test
+    fun probeCardsParseOnDevice() {
+        // 에뮬레이터 OCR 탐사 34장의 OCR 원문, 한자를 합친 16장
+        assertNoMismatch(ParserCases.probeCards)
+        assertNoMismatch(ParserCases.probeHanja)
+    }
+
+    @Test
+    fun addressReadingsLoadFromPackagedTable() {
+        // APK에 들어간 Java 리소스(hanja_hangul.tsv)를 기기에서 읽는지 확인해요.
+        assertTrue("독음표 글자 수: ${HanjaHangul.entryCount}", HanjaHangul.entryCount >= 11000)
+        assertTrue("원본: ${HanjaHangul.source}", HanjaHangul.source.startsWith("Unicode Unihan 18.0.0"))
+        val failures = ParserCases.hanjaReadings.mapNotNull { (hanja, hangul) ->
+            HanjaHangul.toHangul(hanja).takeIf { it != hangul }?.let { "$hanja\n  기대: $hangul\n  실제: $it" }
+        }
+        assertTrue("기기에서 다르게 바뀐 한자:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
+    fun refineOnDevice() {
+        assertEquals(2, parser.version)
+        for (case in ParserCases.refineCases) {
+            val once = parser.refine(case.existing, case.rawText)
+            assertEquals(case.name, case.expected, once)
+            assertEquals("${case.name}: 두 번 적용", once, parser.refine(once, case.rawText))
+        }
     }
 
     private fun assertNoMismatch(cases: List<ParserCases.Case>) {

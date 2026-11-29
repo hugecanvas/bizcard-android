@@ -87,7 +87,7 @@ internal object ParserDictionaries {
 
     /** 회사 표기 (주식회사, (주), Co., Ltd., Inc. 등) */
     val COMPANY_MARKER = Regex(
-        """\(\s*주\s*\)|㈜|주식회사|유한회사|유한책임회사|합자회사|합명회사|재단법인|사단법인|""" +
+        """\(\s*주\s*\)|㈜|㈱|[(（]\s*株\s*[)）]|株式會社|有限會社|주식회사|유한회사|유한책임회사|합자회사|합명회사|재단법인|사단법인|""" +
             """\(\s*[재사유]\s*\)|(?:법무|세무|회계|특허|노무|감정평가|의료|학교|사회복지)법인|""" +
             """(?i:(?<![a-z])(?:co\s*\.?\s*,?\s*ltd\.?|co\.|ltd\.?|inc\.?|corp\.?|corporation|company|group|""" +
             """holdings|llc|plc|gmbh|limited|llp)(?![a-z]))""",
