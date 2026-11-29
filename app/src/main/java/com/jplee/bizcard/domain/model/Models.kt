@@ -80,6 +80,8 @@ data class AppSettings(
     val folderUri: String? = null,
     val sortOrder: SortOrder = SortOrder.NAME,
     val lastScanAt: Long = 0L,
+    /** 기존 명함에 적용한 파서 규칙 버전(CardParser.version). 0이면 아직 한 번도 적용하지 않았어요(v1.1에서 추가). */
+    val parserVersion: Int = 0,
 )
 
 enum class ImportStatus {

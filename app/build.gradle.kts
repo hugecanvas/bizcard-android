@@ -21,8 +21,8 @@ android {
         applicationId = "com.jplee.bizcard"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -117,6 +117,8 @@ dependencies {
     implementation(libs.androidx.exifinterface)
     implementation(libs.coil.compose)
     implementation(libs.mlkit.text.recognition.korean)
+    // v1.1: 한국어 모델은 한자를 읽지 못해서(OCR 탐사: 한자 17줄 중 한자 0자), 한자 부분만 중국어 모델로 다시 읽어 합쳐요.
+    implementation(libs.mlkit.text.recognition.chinese)
     implementation(libs.kotlinx.coroutines.android)
 
     testImplementation(libs.junit)

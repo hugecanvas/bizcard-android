@@ -130,6 +130,12 @@ interface SettingsRepository {
     suspend fun setSortOrder(order: SortOrder)
 
     suspend fun setLastScanAt(timestamp: Long)
+
+    /**
+     * 기존 명함에 [CardParser.refine]을 적용한 파서 규칙 버전을 저장해요(v1.1에서 추가).
+     * 기본 구현은 테스트 대역 호환용이고, data 구현(DataStore)이 재정의해요.
+     */
+    suspend fun setParserVersion(version: Int) {}
 }
 
 /** 이미지 → 텍스트 (담당: scan, ML Kit 한국어 온디바이스 인식) */
@@ -140,6 +146,21 @@ interface OcrEngine {
 /** OCR 결과 → 명함 필드 (담당: parser, 순수 Kotlin이라 JVM 단위 테스트 가능해야 해요) */
 interface CardParser {
     fun parse(result: OcrResult): ParsedCardFields
+
+    /**
+     * 파서 규칙 버전. 규칙이 바뀌어 이미 저장된 명함도 다시 정리해야 할 때 올려요.
+     * 저장된 버전(AppSettings.parserVersion)보다 크면 scan이 기존 명함마다 [refine]을 한 번 적용한 뒤 저장된 버전을 올려요.
+     */
+    val version: Int get() = 1
+
+    /**
+     * 이미 저장된 명함 값을 지금 규칙으로 정리해요(앱 업데이트 후 한 번, v1.1에서 추가).
+     * - 값의 형태만 바꿔요: 이름·회사의 한글 사이 띄어쓰기 제거, 국내 주소의 한자를 한글로.
+     * - 비어 있는 연락처(휴대폰·유선·팩스·이메일·웹사이트)는 OCR 원문 [rawText]에서 다시 찾아 채워요.
+     * - 값이 있는 연락처와 그 밖의 필드는 바꾸지 않아요(사용자가 고친 값 보존).
+     * 기본 구현은 아무것도 바꾸지 않아요.
+     */
+    fun refine(existing: ParsedCardFields, rawText: String): ParsedCardFields = existing
 }
 
 /** 명함 사진 폴더 접근 (담당: scan) */
