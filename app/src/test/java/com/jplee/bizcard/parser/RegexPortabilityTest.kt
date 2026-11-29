@@ -36,6 +36,19 @@ class RegexPortabilityTest {
     }
 
     @Test
+    fun deviceTestRegexHolderListIsComplete() {
+        // 기기 테스트(KoreanCardParserDeviceTest)는 ParserCases.REGEX_HOLDER_CLASSES만 초기화해 ICU 컴파일을 확인해요.
+        // 정적 Regex/Pattern 필드를 가진 클래스가 새로 생기면 그 목록에도 넣어야 해요.
+        val holders = parserClasses().filter { cls ->
+            cls.declaredFields.any {
+                Modifier.isStatic(it.modifiers) &&
+                    (Regex::class.java.isAssignableFrom(it.type) || Pattern::class.java.isAssignableFrom(it.type))
+            }
+        }.map { it.name }.toSet()
+        assertEquals(holders, ParserCases.REGEX_HOLDER_CLASSES.toSet())
+    }
+
+    @Test
     fun parserSourcesAvoidIcuIncompatibleSyntax() {
         // 함수 안에서 바로 만든 Regex(...)는 리플렉션으로 못 잡으므로 소스도 훑어요(주석 줄 제외).
         val dir = listOf(
