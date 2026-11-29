@@ -58,7 +58,7 @@ class CardEditViewModel(
                 cardRepository.getCard(cardId)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 null
             }
             if (card == null) {
@@ -87,7 +87,7 @@ class CardEditViewModel(
                 _events.send(EditEvent.Saved)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 saving = false
                 _events.send(EditEvent.Message("저장하지 못했어요. 다시 시도해 주세요."))
             }

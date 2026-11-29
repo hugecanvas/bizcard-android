@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 다크 모드에서 앱을 열 때 흰 창이 번쩍이지 않도록 Compose 다크 배경(#121318)과 맞춰요. -->
+    <color name="window_background">#FF121318</color>
+</resources>

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,8 +32,10 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -40,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,14 +59,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.BusinessCard
-import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.SortOrder
 import com.jplee.bizcard.ui.actions.ContactActions
+import com.jplee.bizcard.ui.common.BannerAction
 import com.jplee.bizcard.ui.common.CardImage
 import com.jplee.bizcard.ui.common.CenteredMessage
-import com.jplee.bizcard.ui.common.ErrorBanner
 import com.jplee.bizcard.ui.common.FavoriteStar
-import com.jplee.bizcard.ui.common.ScanProgressBanner
+import com.jplee.bizcard.ui.common.StatusBannerView
+import com.jplee.bizcard.ui.common.StatusBanners
 import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.common.rememberFolderPicker
 
@@ -80,21 +84,49 @@ fun CardListScreen(
     val scanState by vm.scanState.collectAsStateWithLifecycle()
     val folderStatus by vm.folderStatus.collectAsStateWithLifecycle()
     val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
+    val scrollToTopRequested by vm.scrollToTopRequested.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val currentOnOpenSettings by rememberUpdatedState(onOpenSettings)
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->
             when (event) {
-                is CardListEvent.Message -> snackbarHostState.showSnackbar(event.text)
+                is CardListEvent.Message -> {
+                    val action = event.action
+                    val snack = snackbarHostState.showSnackbar(
+                        message = event.text,
+                        actionLabel = action?.label,
+                        withDismissAction = action != null,
+                        duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                    )
+                    if (snack == SnackbarResult.ActionPerformed) {
+                        when (action) {
+                            SnackAction.SHOW_NEWEST -> vm.showNewest()
+                            SnackAction.OPEN_SETTINGS -> currentOnOpenSettings()
+                            null -> Unit
+                        }
+                    }
+                }
             }
         }
     }
 
+    // "보기"를 누른 뒤 최근순 전체 목록이 도착하면 맨 위로 옮겨요.
+    LaunchedEffect(scrollToTopRequested, result) {
+        val current = result
+        if (scrollToTopRequested && current != null && current.sortOrder == SortOrder.RECENT && current.query.isEmpty()) {
+            listState.scrollToItem(0)
+            vm.onScrolledToTop()
+        }
+    }
+
     val pickFolder = rememberFolderPicker(onPicked = vm::changeFolder)
+    val banner = StatusBanners.from(scanState, folderStatus)
 
     Scaffold(
         topBar = {
@@ -154,12 +186,22 @@ fun CardListScreen(
                 )
                 SortToggle(sortOrder = sortOrder, onChange = vm::setSortOrder)
             }
-
-            StatusBanners(
-                scanState = scanState,
-                folderStatus = folderStatus,
-                onPickFolder = pickFolder,
+            Text(
+                text = UiTexts.sortHint(sortOrder),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 4.dp),
             )
+
+            banner?.let {
+                StatusBannerView(
+                    banner = it,
+                    onAction = { action ->
+                        if (action == BannerAction.REPICK_FOLDER) pickFolder() else vm.onBannerAction(action)
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
 
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
@@ -170,6 +212,7 @@ fun CardListScreen(
             ) {
                 val current = result
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
@@ -223,32 +266,6 @@ private fun SortToggle(sortOrder: SortOrder, onChange: (SortOrder) -> Unit) {
 }
 
 @Composable
-private fun StatusBanners(
-    scanState: ScanState,
-    folderStatus: FolderStatus?,
-    onPickFolder: () -> Unit,
-) {
-    val bannerModifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    when {
-        scanState is ScanState.Running -> ScanProgressBanner(scanState, bannerModifier)
-        scanState is ScanState.Failed -> ErrorBanner(
-            title = "명함 사진을 불러오지 못했어요",
-            message = scanState.message,
-            actionLabel = "폴더 다시 지정",
-            onAction = onPickFolder,
-            modifier = bannerModifier,
-        )
-        folderStatus != null && !folderStatus.accessible -> ErrorBanner(
-            title = if (folderStatus.folderUri == null) "명함 사진 폴더가 지정되지 않았어요" else "명함 사진 폴더에 접근할 수 없어요",
-            message = "폴더를 다시 지정하면 새 명함을 계속 등록할 수 있어요.",
-            actionLabel = "폴더 다시 지정",
-            onAction = onPickFolder,
-            modifier = bannerModifier,
-        )
-    }
-}
-
-@Composable
 private fun CardRow(
     card: BusinessCard,
     onClick: () -> Unit,
@@ -257,11 +274,12 @@ private fun CardRow(
     val subtitle = UiTexts.listSubtitle(card)
     val phone = UiTexts.primaryPhone(card)
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.clickable(onClickLabel = "상세 보기", onClick = onClick),
         leadingContent = {
+            // 이름이 바로 옆에 있으므로 썸네일은 따로 읽지 않아요.
             CardImage(
                 imagePath = card.imagePath,
-                contentDescription = "${card.displayName} 명함",
+                contentDescription = null,
                 modifier = Modifier
                     .size(width = 72.dp, height = 44.dp)
                     .clip(RoundedCornerShape(6.dp)),

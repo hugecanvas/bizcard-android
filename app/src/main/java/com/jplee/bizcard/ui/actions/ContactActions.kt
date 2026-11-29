@@ -29,13 +29,14 @@ object ContactActions {
     }
 
     fun web(context: Context, url: String) {
-        ContactUris.web(url)?.let {
-            start(context, Intent(Intent.ACTION_VIEW, Uri.parse(it)).addCategory(Intent.CATEGORY_BROWSABLE))
-        }
+        ContactUris.web(url)?.let { start(context, browserIntent(it)) }
     }
 
+    /** 지도 앱(geo:)으로 열고, 받을 앱이 없으면 브라우저로 웹 지도 검색을 열어요. */
     fun map(context: Context, address: String) {
-        ContactUris.geo(address)?.let { start(context, Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+        val geo = ContactUris.geo(address) ?: return
+        if (tryStart(context, Intent(Intent.ACTION_VIEW, Uri.parse(geo)))) return
+        ContactUris.webMap(address)?.let { start(context, browserIntent(it)) }
     }
 
     /** 클립보드에 복사해요. 알림(스낵바 등)은 호출한 화면에서 띄워요. */
@@ -44,13 +45,21 @@ object ContactActions {
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
+    private fun browserIntent(url: String): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+
     private fun start(context: Context, intent: Intent) {
-        try {
-            context.startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, NO_APP_MESSAGE, Toast.LENGTH_SHORT).show()
-        } catch (_: SecurityException) {
+        if (!tryStart(context, intent)) {
             Toast.makeText(context, NO_APP_MESSAGE, Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun tryStart(context: Context, intent: Intent): Boolean = try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 다크 모드용 창 테마. 실제 색상/타이포는 Compose(ui/theme)에서 정해요. -->
+    <style name="Theme.BizCard" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_background</item>
+    </style>
+</resources>

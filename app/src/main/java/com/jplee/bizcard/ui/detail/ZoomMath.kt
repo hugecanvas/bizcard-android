@@ -8,8 +8,19 @@ object ZoomMath {
     const val MIN_SCALE = 1f
     const val MAX_SCALE = 5f
     const val DOUBLE_TAP_SCALE = 2.5f
+    const val BUTTON_STEP = 1.5f
 
     fun clampScale(scale: Float): Float = scale.coerceIn(MIN_SCALE, MAX_SCALE)
+
+    /** 확대/축소 버튼 한 번에 바뀌는 배율. 거의 1배가 되면 1배로 맞춰요. */
+    fun stepScale(scale: Float, zoomIn: Boolean): Float {
+        val next = clampScale(if (zoomIn) scale * BUTTON_STEP else scale / BUTTON_STEP)
+        return if (next < 1.05f) MIN_SCALE else next
+    }
+
+    fun canZoomIn(scale: Float): Boolean = scale < MAX_SCALE - 0.01f
+
+    fun canZoomOut(scale: Float): Boolean = scale > MIN_SCALE + 0.01f
 
     /** 확대했을 때 콘텐츠가 화면 밖으로 완전히 벗어나지 않도록 이동량을 제한해요. */
     fun clampOffset(offset: Float, scale: Float, containerSize: Float): Float {

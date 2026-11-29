@@ -9,7 +9,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.CardScanner
 import com.jplee.bizcard.domain.FolderManager
-import kotlinx.coroutines.CancellationException
+import com.jplee.bizcard.ui.common.FolderChange
+import com.jplee.bizcard.ui.common.FolderChangeResult
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,18 +35,23 @@ class OnboardingViewModel(
     private val _events = Channel<OnboardingEvent>(Channel.BUFFERED)
     val events: Flow<OnboardingEvent> = _events.receiveAsFlow()
 
-    fun onFolderPicked(uri: Uri) {
+    fun onFolderPicked(uri: Uri) = applyFolder { folderManager.setFolder(uri) }
+
+    /** setFolder가 예외 없이 끝났을 때만 스캔을 시작하고 목록으로 넘어가요. 실패하면 온보딩에 남아 다시 고르게 해요. */
+    internal fun applyFolder(setFolder: suspend () -> Unit) {
         if (_busy.value) return
         _busy.value = true
         viewModelScope.launch {
             try {
-                folderManager.setFolder(uri)
-                cardScanner.requestScan()
-                _events.send(OnboardingEvent.FolderReady)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _events.send(OnboardingEvent.Message("폴더 권한을 얻지 못했어요. 다른 폴더를 선택해 주세요."))
+                when (val result = FolderChange.run(setFolder)) {
+                    FolderChangeResult.Success -> {
+                        cardScanner.requestScan()
+                        _events.send(OnboardingEvent.FolderReady)
+                    }
+                    is FolderChangeResult.Failure -> _events.send(
+                        OnboardingEvent.Message(FolderChange.failureMessage(result.reason, keepsPrevious = false)),
+                    )
+                }
             } finally {
                 _busy.value = false
             }
