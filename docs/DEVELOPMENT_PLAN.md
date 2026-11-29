@@ -45,6 +45,7 @@ Room 2.8.4(KSP), DataStore, WorkManager, DocumentFile, Coil 2.7, ML Kit `text-re
    - `\w`, `\b`, `\s`, `\d`와 대소문자 무시는 Android에서 유니코드 기준이고 JVM에서는 ASCII 기준입니다. 뜻이 갈릴 수 있는 곳은 명시적인 문자 범위로 씁니다.
    - 파서 케이스는 `src/sharedTest/java`에 두고 JVM 단위 테스트와 기기 테스트(`androidTest`, Checker가 `connectedDebugAndroidTest`로 실행) 양쪽에서 돌립니다.
 9. 파일 단위 처리와 백그라운드 작업은 `Exception`뿐 아니라 `Error`도 잡아 실패로 기록합니다(`CancellationException`은 다시 던짐). 상태가 "진행 중"에 남으면 안 됩니다.
+10. release는 R8 전체 모드로 축소되므로 debug에서 통과해도 release에서 깨질 수 있습니다(Checker#2에서 ML Kit 등록 클래스 생성자가 제거돼 OCR 전부 실패). Checker 단계마다 **서명 release APK 설치 → 사진 1장 등록 → 검색·상세** 확인을 필수로 합니다. 리플렉션으로 생성되는 클래스는 `proguard-rules.pro`에 생성자까지 keep하고, 빌드 후 `outputs/mapping/release/usage.txt`에서 제거 기록을 확인합니다.
 
 ## 4. 공용 동작 약속
 - **이미지 사본:** 스캔 시 원본을 `filesDir/cards/<uuid>.jpg`로 복사(긴 변 최대 1600px, EXIF 회전 반영)하고 `BusinessCard.imagePath`에 절대 경로를 넣습니다. 원본이 지워져도 프리뷰는 유지됩니다.
@@ -61,5 +62,5 @@ Room 2.8.4(KSP), DataStore, WorkManager, DocumentFile, Coil 2.7, ML Kit `text-re
 - **P** Coordinator: 계획·계약·작업 명세
 - **D** dev-parser / dev-data / dev-scan / dev-ui (병렬, 각자 하위 워크트리·브랜치)
 - **C** Checker(기술 검증) 2회, Producer(요구사항 검수) 2회
-- **A** 지적 사항 수정 후 재검증. Act 단계에서는 Coordinator가 작업 명세(`.orch/act*.md`)로 범위를 정하면 한 담당이 여러 모듈을 함께 고칠 수 있습니다(Act#1: scan+data 한 담당, ui 한 담당, parser 한 담당).
+- **A** 지적 사항 수정 후 재검증. Act 단계에서는 Coordinator가 작업 명세(`.orch/act*.md`)로 범위를 정하면 한 담당이 여러 모듈을 함께 고칠 수 있습니다(Act#1: scan+data 한 담당, ui 한 담당, parser 한 담당. Act#2: release R8 규칙은 Coordinator, scan+ui P3는 한 담당).
 - 순서: Do → 통합 → [Checker#1 + Producer#1] → Act#1 → Checker#2 → Act#2 → Producer#2(최종 검토·보고서) → 사용자 보고 → (승인 후) GitHub 등록
