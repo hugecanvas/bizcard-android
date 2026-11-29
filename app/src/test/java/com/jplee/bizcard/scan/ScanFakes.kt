@@ -1,0 +1,206 @@
+package com.jplee.bizcard.scan
+
+import com.jplee.bizcard.domain.CardParser
+import com.jplee.bizcard.domain.CardRepository
+import com.jplee.bizcard.domain.SettingsRepository
+import com.jplee.bizcard.domain.model.AppSettings
+import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.ImportRecord
+import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.OcrResult
+import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.SortOrder
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+
+/*
+ * scan 단위 테스트용 가짜 구현. 가상의 데이터만 써요 (010-0000-xxxx, example.com).
+ */
+
+internal const val TEST_AUTHORITY = "com.android.externalstorage.documents"
+
+/** documentId(예: "primary:Pictures/명함/a.jpg")와 선택한 폴더(tree documentId)로 스캔 후보를 만들어요. */
+internal fun candidate(
+    documentId: String,
+    treeDocumentId: String = "primary:Pictures/명함",
+    lastModified: Long = 1_000L,
+    size: Long = 2_000L,
+): ScanCandidate {
+    val treeUri = "content://$TEST_AUTHORITY/tree/${DocumentKeys.encode(treeDocumentId)}"
+    return ScanCandidate(
+        uri = "$treeUri/document/${DocumentKeys.encode(documentId)}",
+        key = DocumentKeys.documentKey(TEST_AUTHORITY, documentId),
+        name = documentId.substringAfterLast('/'),
+        mimeType = "image/jpeg",
+        lastModified = lastModified,
+        size = size,
+    )
+}
+
+/** 첫 한글 2~4자 줄 = 이름, "(주)" 포함 = 회사, 010 시작 = 휴대폰, @ 포함 = 이메일 */
+internal object SimpleParser : CardParser {
+    override fun parse(result: OcrResult): ParsedCardFields {
+        val lines = result.text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        return ParsedCardFields(
+            name = lines.firstOrNull { it.length in 2..4 && it.all { c -> c in '가'..'힣' } }.orEmpty(),
+            company = lines.firstOrNull { "(주)" in it }.orEmpty(),
+            mobile = lines.firstOrNull { it.startsWith("010") }.orEmpty(),
+            email = lines.firstOrNull { "@" in it }.orEmpty(),
+        )
+    }
+}
+
+/** 파싱할 때마다 주어진 Error를 던지는 파서 (기기에서 본 ExceptionInInitializerError 재현용) */
+internal class ThrowingParser(private val error: () -> Throwable) : CardParser {
+    override fun parse(result: OcrResult): ParsedCardFields = throw error()
+}
+
+internal class FakeCardImages : CardImages {
+    val saved = mutableListOf<Pair<String, String>>()
+    val deleted = mutableListOf<String>()
+    val existing = mutableSetOf<String>()
+    val orphanCalls = mutableListOf<Set<String>>()
+
+    override suspend fun save(sourceUri: String): String {
+        val path = "/data/cards/${saved.size + 1}.jpg"
+        saved += sourceUri to path
+        existing += path
+        return path
+    }
+
+    override fun delete(path: String) {
+        deleted += path
+        existing -= path
+    }
+
+    override fun fileUriOf(path: String): String? = if (path in existing) "file://$path" else null
+
+    override suspend fun deleteOrphans(referencedPaths: Set<String>): Int {
+        orphanCalls += referencedPaths
+        val orphans = existing.filter { it !in referencedPaths }
+        orphans.forEach(::delete)
+        return orphans.size
+    }
+}
+
+/**
+ * Room 구현과 같은 약속을 지키는 메모리 저장소:
+ * registerScannedCard는 한 번에(같은 sourceUri 명함 재사용), updateOcrFields/setFavorite는 해당 열만 바꿔요.
+ */
+internal class FakeCardRepository : CardRepository {
+    val cards = linkedMapOf<Long, BusinessCard>()
+    val imports = linkedMapOf<String, ImportRecord>()
+    var failRegister = false
+    var failRecordStatus: ImportStatus? = null
+    val updateCardCalls = mutableListOf<BusinessCard>()
+    private var nextId = 1L
+
+    override fun observeCards(query: String, sortOrder: SortOrder): Flow<List<BusinessCard>> =
+        flowOf(cards.values.toList())
+
+    override fun observeCard(id: Long): Flow<BusinessCard?> = flowOf(cards[id])
+
+    override suspend fun getCard(id: Long): BusinessCard? = cards[id]
+
+    override suspend fun insertCard(card: BusinessCard): Long {
+        val id = nextId++
+        cards[id] = card.copy(id = id)
+        return id
+    }
+
+    override suspend fun updateCard(card: BusinessCard) {
+        updateCardCalls += card
+        cards[card.id] = card
+    }
+
+    override suspend fun deleteCard(id: Long) {
+        cards.remove(id)
+        imports.replaceAll { _, record -> if (record.cardId == id) record.copy(cardId = null) else record }
+    }
+
+    override suspend fun cardCount(): Int = cards.size
+
+    override suspend fun findImport(sourceUri: String): ImportRecord? = imports[sourceUri]
+
+    override suspend fun recordImport(record: ImportRecord) {
+        if (record.status == failRecordStatus) throw IllegalStateException("기록 저장 오류")
+        imports[record.sourceUri] = record
+    }
+
+    override suspend fun allImports(): List<ImportRecord> = imports.values.toList()
+
+    override suspend fun registerScannedCard(card: BusinessCard, record: ImportRecord): Long {
+        if (failRegister) throw IllegalStateException("DB 오류")
+        val existing = cards.values.firstOrNull { it.sourceUri == card.sourceUri && card.sourceUri != null }?.id
+        val id = existing ?: insertCard(card)
+        imports[record.sourceUri] = record.copy(cardId = id, status = ImportStatus.IMPORTED)
+        return id
+    }
+
+    override suspend fun updateOcrFields(
+        id: Long,
+        fields: ParsedCardFields,
+        rawText: String,
+        imagePath: String?,
+        updatedAt: Long,
+    ) {
+        val card = cards[id] ?: return
+        cards[id] = card.copy(
+            name = fields.name, company = fields.company, department = fields.department,
+            jobTitle = fields.jobTitle, mobile = fields.mobile, phone = fields.phone, fax = fields.fax,
+            email = fields.email, website = fields.website, address = fields.address,
+            rawText = rawText, imagePath = imagePath, updatedAt = updatedAt,
+        )
+    }
+
+    override suspend fun setFavorite(id: Long, favorite: Boolean) {
+        cards[id]?.let { cards[id] = it.copy(favorite = favorite) }
+    }
+}
+
+internal class FakeSettingsRepository(folderUri: String? = null) : SettingsRepository {
+    private val state = MutableStateFlow(AppSettings(folderUri = folderUri))
+    var currentError: (() -> Throwable)? = null
+    var saveError: (() -> Throwable)? = null
+    val savedFolders = mutableListOf<String?>()
+
+    override val settings: Flow<AppSettings> = state
+
+    override suspend fun current(): AppSettings {
+        currentError?.let { throw it() }
+        return state.value
+    }
+
+    override suspend fun setFolderUri(uri: String?) {
+        saveError?.let { throw it() }
+        savedFolders += uri
+        state.value = state.value.copy(folderUri = uri)
+    }
+
+    override suspend fun setSortOrder(order: SortOrder) {
+        state.value = state.value.copy(sortOrder = order)
+    }
+
+    override suspend fun setLastScanAt(timestamp: Long) {
+        state.value = state.value.copy(lastScanAt = timestamp)
+    }
+
+    val value: AppSettings get() = state.value
+}
+
+/** 정해 둔 URI별 OCR 텍스트를 돌려주는 가짜 인식기. 없는 URI는 디코드 실패로 봐요. */
+internal class FakeOcr {
+    val texts = mutableMapOf<String, String>()
+    val errors = mutableMapOf<String, Throwable>()
+    val calls = mutableListOf<String>()
+
+    suspend fun recognize(uri: String): OcrResult {
+        calls += uri
+        errors[uri]?.let { throw it }
+        val text = texts[uri] ?: throw java.io.IOException("디코드 실패: $uri")
+        return OcrResult(text = text, lines = text.lines().map { com.jplee.bizcard.domain.model.OcrLine(it) })
+    }
+}
+
+internal const val CARD_TEXT = "김가상\n(주)샘플테크\n010 0000 1234\nsample@example.com"

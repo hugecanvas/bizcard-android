@@ -64,8 +64,10 @@ class EntityMappersTest {
                 cardId = if (status == ImportStatus.IMPORTED) 7L else null,
                 status = status,
                 importedAt = 789L,
+                displayName = "IMG_$status.jpg",
             )
             assertEquals(record, record.toEntity().toDomain())
+            assertEquals("IMG_$status.jpg", record.toEntity().displayName)
         }
     }
 

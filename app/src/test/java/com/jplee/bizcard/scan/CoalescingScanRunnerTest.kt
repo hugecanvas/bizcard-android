@@ -97,4 +97,30 @@ class CoalescingScanRunnerTest {
         assertTrue(failed.exceptionOrNull() is IllegalStateException)
         assertEquals(1, runner.run(force = false).imported)
     }
+
+    @Test
+    fun `기다리는 사람이 없는 스캔의 실패도 onError로 남겨요`() = runTest {
+        val errors = mutableListOf<Throwable>()
+        val runner = CoalescingScanRunner<ScanSummary>(appScope(), onError = { errors += it }) { _: Boolean ->
+            throw NoClassDefFoundError("KoreanCardParserKt")
+        }
+
+        runner.submit(force = false) // requestScan처럼 결과를 기다리지 않아요.
+        advanceUntilIdle()
+
+        assertTrue(errors.single() is NoClassDefFoundError)
+    }
+
+    @Test
+    fun `취소는 onError로 보내지 않아요`() = runTest {
+        val errors = mutableListOf<Throwable>()
+        val runner = CoalescingScanRunner<ScanSummary>(appScope(), onError = { errors += it }) { _: Boolean ->
+            throw kotlinx.coroutines.CancellationException("취소")
+        }
+
+        runner.submit(force = false)
+        advanceUntilIdle()
+
+        assertTrue(errors.isEmpty())
+    }
 }

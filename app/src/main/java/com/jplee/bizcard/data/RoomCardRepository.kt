@@ -9,6 +9,7 @@ import com.jplee.bizcard.data.db.toEntity
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ImportRecord
+import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.domain.model.SortOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -73,4 +74,47 @@ class RoomCardRepository(
     }
 
     override suspend fun allImports(): List<ImportRecord> = importDao.all().map { it.toDomain() }
+
+    /** 명함 INSERT(같은 sourceUri 명함이 있으면 재사용)와 IMPORTED 기록을 한 트랜잭션으로 저장해요. */
+    override suspend fun registerScannedCard(card: BusinessCard, record: ImportRecord): Long =
+        cardDao.registerScanned(card.preparedForInsert(clock()).toEntity(), record.toEntity())
+
+    /** OCR이 채우는 열(+검색 보조 열)만 UPDATE해요. 메모·즐겨찾기·createdAt·sourceUri는 그대로예요. */
+    override suspend fun updateOcrFields(
+        id: Long,
+        fields: ParsedCardFields,
+        rawText: String,
+        imagePath: String?,
+        updatedAt: Long,
+    ) {
+        cardDao.updateOcrColumns(
+            id = id,
+            name = fields.name,
+            company = fields.company,
+            department = fields.department,
+            jobTitle = fields.jobTitle,
+            mobile = fields.mobile,
+            phone = fields.phone,
+            fax = fields.fax,
+            email = fields.email,
+            website = fields.website,
+            address = fields.address,
+            rawText = rawText,
+            imagePath = imagePath,
+            updatedAt = if (updatedAt > 0) updatedAt else clock(),
+            searchDigits = SearchText.searchDigits(fields.mobile, fields.phone, fields.fax),
+            searchInitials = SearchText.searchInitials(fields.name, fields.company),
+        )
+    }
+
+    /** 즐겨찾기 열만 UPDATE해요. */
+    override suspend fun setFavorite(id: Long, favorite: Boolean) {
+        cardDao.updateFavorite(id, favorite)
+    }
+
+    /** 명함 아님/실패 기록을 최근 처리 순으로 관찰해요(Room Flow라 기록이 바뀌면 다시 내보내요). */
+    override fun observeUnrecognizedImports(): Flow<List<ImportRecord>> =
+        importDao.observeUnrecognized()
+            .map { entities -> entities.map { it.toDomain() } }
+            .distinctUntilChanged()
 }

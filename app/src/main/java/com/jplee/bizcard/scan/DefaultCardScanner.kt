@@ -2,6 +2,7 @@ package com.jplee.bizcard.scan
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -14,22 +15,20 @@ import com.jplee.bizcard.domain.CardScanner
 import com.jplee.bizcard.domain.FolderManager
 import com.jplee.bizcard.domain.OcrEngine
 import com.jplee.bizcard.domain.SettingsRepository
+import com.jplee.bizcard.domain.model.ScanFailure
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * 폴더 스캔 → OCR → 파싱 → 저장 파이프라인.
+ * 폴더 스캔 → OCR → 파싱 → 저장 파이프라인 (Android 연결 부분).
  * - 앱 범위 코루틴에서 돌고, 동시 스캔은 1개만 (진행 중 요청은 합쳐요: [CoalescingScanRunner])
- * - 파일별 처리 규칙/명함 아님 판정은 [ScanProcessor] / [ScanRules]
+ * - 스캔 흐름·상태 전환은 [ScanController], 파일별 처리 규칙은 [ScanProcessor] / [ScanRules]
  */
 internal class DefaultCardScanner(
     context: Context,
@@ -45,23 +44,39 @@ internal class DefaultCardScanner(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lister = DocumentTreeLister(appContext)
 
-    private val _state = MutableStateFlow<ScanState>(ScanState.Idle)
-    override val state: StateFlow<ScanState> = _state.asStateFlow()
-
     private val processor = ScanProcessor(
         cardRepository = cardRepository,
         cardParser = cardParser,
         images = imageStore,
         recognize = { uri -> ocrEngine.recognize(Uri.parse(uri)) },
+        resolveOriginal = { key -> originalUriFor(key) },
         log = { message, error -> Log.w(TAG, message, error) },
     )
 
-    private val runner = CoalescingScanRunner(scope) { force -> performScan(force) }
+    private val controller = ScanController(
+        settings = settingsRepository,
+        hasAccess = { folder -> folderManager.hasAccess(folder) },
+        listFiles = { folder -> lister.listImages(Uri.parse(folder)) },
+        processor = processor,
+        messageFor = ::messageFor,
+        log = { message, error -> Log.w(TAG, message, error) },
+    )
 
-    override suspend fun scanNow(force: Boolean): ScanSummary = runner.run(force)
+    private val runner = CoalescingScanRunner(
+        scope = scope,
+        onError = { error -> Log.e(TAG, "스캔 실행 실패", error) },
+        block = { force -> controller.performScan(force) },
+    )
+
+    override val state: StateFlow<ScanState> = controller.state
+
+    override suspend fun scanNow(force: Boolean): ScanSummary = runner.run(force).summary
+
+    /** 주기 워커용: 요약과 실패 종류를 함께 돌려줘요. */
+    suspend fun scanWithResult(force: Boolean = false): ScanRun = runner.run(force)
 
     override fun requestScan(force: Boolean) {
-        // 결과는 state로 전달돼요. 실패도 performScan 안에서 state로 바꿔 두므로 여기서는 기다리지 않아요.
+        // 결과는 state로 전달돼요. 실패는 ScanController가 state로 바꾸고, 그래도 새는 예외는 runner가 로그로 남겨요.
         runner.submit(force)
     }
 
@@ -81,51 +96,35 @@ internal class DefaultCardScanner(
         }
     }
 
-    private suspend fun performScan(force: Boolean): ScanSummary {
-        try {
-            val folder = settingsRepository.current().folderUri
-            if (folder.isNullOrBlank() || !folderManager.hasAccess(folder)) {
-                return fail(R.string.scan_error_folder_access)
-            }
-            _state.value = ScanState.Running(processed = 0, total = 0)
+    private fun messageFor(kind: ScanFailure): String = appContext.getString(
+        when (kind) {
+            ScanFailure.FOLDER_ACCESS -> R.string.scan_error_folder_access
+            ScanFailure.FOLDER_READ -> R.string.scan_error_folder_read
+            ScanFailure.UNEXPECTED -> R.string.scan_error_unexpected
+        },
+    )
 
-            val files = try {
-                lister.listImages(Uri.parse(folder))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: SecurityException) {
-                Log.w(TAG, "폴더 권한 없음", e)
-                return fail(R.string.scan_error_folder_access)
-            } catch (e: Exception) {
-                Log.w(TAG, "폴더 목록 읽기 실패", e)
-                return fail(R.string.scan_error_folder_read)
-            }
-            _state.value = ScanState.Running(processed = 0, total = files.size)
-
-            val summary = processor.processAll(files, force) { processed, total ->
-                _state.value = ScanState.Running(processed = processed, total = total)
-            }
-            val finishedAt = System.currentTimeMillis()
-            try {
-                settingsRepository.setLastScanAt(finishedAt)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Log.w(TAG, "마지막 스캔 시각 저장 실패", e)
-            }
-            _state.value = ScanState.Finished(summary, finishedAt)
-            return summary
-        } catch (e: CancellationException) {
-            _state.value = ScanState.Idle
-            throw e
+    /**
+     * 정규화 키 → 현재 폴더에서 열 수 있는 원본 URI. 폴더 권한이 없거나, 다른 저장소이거나,
+     * 원본이 지금 폴더 밖이거나 지워졌으면 null이에요(그때는 사본으로 다시 인식해요).
+     */
+    private suspend fun originalUriFor(key: String): String? {
+        val folder = settingsRepository.current().folderUri
+        if (folder.isNullOrBlank() || !folderManager.hasAccess(folder)) return null
+        val treeUri = Uri.parse(folder)
+        val authority = DocumentKeys.authorityOf(key) ?: return null
+        if (authority != treeUri.authority) return null
+        val documentId = DocumentKeys.documentIdOf(key) ?: return null
+        val documentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
+        // 트리 밖 문서면 제공자가 SecurityException을 던져요. 지워졌으면 결과가 비어 있어요.
+        val exists = try {
+            appContext.contentResolver
+                .query(documentUri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+                ?.use { it.moveToFirst() } == true
         } catch (e: Exception) {
-            Log.w(TAG, "스캔 실패", e)
-            return fail(R.string.scan_error_unexpected)
+            false
         }
-    }
-
-    private fun fail(messageRes: Int): ScanSummary {
-        _state.value = ScanState.Failed(appContext.getString(messageRes))
-        return ScanSummary()
+        return if (exists) documentUri.toString() else null
     }
 
     companion object {

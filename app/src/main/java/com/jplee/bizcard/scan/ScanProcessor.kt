@@ -2,7 +2,6 @@ package com.jplee.bizcard.scan
 
 import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.CardRepository
-import com.jplee.bizcard.domain.PhoneNumbers
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
@@ -11,17 +10,28 @@ import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.domain.model.ScanSummary
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlin.coroutines.cancellation.CancellationException
 
 /** 명함 폴더에서 찾은 이미지 파일 하나 (SAF document) */
 internal data class ScanCandidate(
-    /** buildDocumentUriUsingTree로 만든 document URI 문자열 (중복 방지 키) */
+    /** 파일을 열 때 쓰는 URI: 현재 폴더 tree 기반 document URI */
     val uri: String,
+    /** 중복 방지 키: tree와 무관한 정규화 document URI ([DocumentKeys]) */
+    val key: String,
     val name: String,
     val mimeType: String,
     val lastModified: Long,
     val size: Long,
 )
+
+/** 처리 계획: 실제로 처리할 파일과 기록이 있어 건너뛸 파일 수 */
+internal data class ScanPlan(
+    val totalFiles: Int,
+    val toProcess: List<ScanCandidate>,
+) {
+    val skipped: Int get() = totalFiles - toProcess.size
+}
 
 /** 명함 이미지 사본 저장소 (Android 구현: [CardImageStore]) */
 internal interface CardImages {
@@ -33,11 +43,17 @@ internal interface CardImages {
 
     /** 저장된 사본을 OCR에 넘길 file:// URI 문자열. 파일이 없으면 null. */
     fun fileUriOf(path: String): String?
+
+    /** 어떤 명함도 참조하지 않는 사본을 지워요 (쓰는 중인 파일 제외). @return 지운 파일 수 */
+    suspend fun deleteOrphans(referencedPaths: Set<String>): Int
 }
 
 /**
- * 파일 목록 → (처리 여부 결정) → OCR → 파싱 → "명함 아님" 판정 → 사본 저장 → 등록 → 처리 기록.
+ * 파일 목록 → 처리 계획(처리 기록 규칙) → OCR → 파싱 → "명함 아님" 판정 → 사본 저장 → 등록+기록(한 트랜잭션).
  * Android 의존이 없어 가짜 저장소/OCR로 단위 테스트해요.
+ *
+ * 파일 하나의 실패는 Exception뿐 아니라 Error(ExceptionInInitializerError, NoClassDefFoundError,
+ * OutOfMemoryError 등)도 FAILED로 기록하고 다음 파일로 넘어가요. 취소(CancellationException)만 다시 던져요.
  */
 internal class ScanProcessor(
     private val cardRepository: CardRepository,
@@ -45,87 +61,37 @@ internal class ScanProcessor(
     private val images: CardImages,
     /** content:// 또는 file:// URI 문자열 → OCR 결과 */
     private val recognize: suspend (imageUri: String) -> OcrResult,
+    /** 정규화 키 → 현재 폴더에서 열 수 있는 원본 URI. 접근할 수 없으면 null */
+    private val resolveOriginal: suspend (key: String) -> String? = { null },
     private val now: () -> Long = System::currentTimeMillis,
     private val log: (message: String, error: Throwable?) -> Unit = { _, _ -> },
 ) {
 
-    enum class Outcome { IMPORTED, SKIPPED, NOT_A_CARD, FAILED }
+    enum class Outcome { IMPORTED, NOT_A_CARD, FAILED }
 
     /**
-     * 파일을 순서대로 처리해요. 한 파일이 실패해도 다음 파일을 계속 처리해요.
-     * 요약: imported = 새로 등록, failed = 이번에 실패, skipped = 나머지(이미 처리함/명함 아님).
+     * 처리 기록을 보고 실제로 처리할 파일만 골라요. 기록 조회가 실패한 파일은 처리 대상에 넣어요
+     * (등록은 같은 sourceUri 명함을 재사용하므로 중복되지 않아요).
      */
-    suspend fun processAll(
-        files: List<ScanCandidate>,
-        force: Boolean,
-        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
-    ): ScanSummary {
-        var imported = 0
-        var skipped = 0
-        var failed = 0
-        files.forEachIndexed { index, file ->
+    suspend fun plan(files: List<ScanCandidate>, force: Boolean): ScanPlan {
+        val timestamp = now()
+        val toProcess = files.filter { file ->
             currentCoroutineContext().ensureActive()
-            when (processFile(file, force)) {
-                Outcome.IMPORTED -> imported++
-                Outcome.FAILED -> failed++
-                Outcome.SKIPPED, Outcome.NOT_A_CARD -> skipped++
+            try {
+                shouldProcess(file, force, timestamp)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                log("처리 기록 확인 실패: ${file.name}", e)
+                true
             }
-            onProgress(index + 1, files.size)
         }
-        return ScanSummary(totalFiles = files.size, imported = imported, skipped = skipped, failed = failed)
+        return ScanPlan(totalFiles = files.size, toProcess = toProcess)
     }
 
-    suspend fun processFile(file: ScanCandidate, force: Boolean): Outcome {
-        return try {
-            if (!shouldProcess(file, force)) return Outcome.SKIPPED
-
-            val ocr = recognize(file.uri)
-            val fields = cardParser.parse(ocr)
-            if (ScanRules.isNotACard(ocr.text, fields)) {
-                record(file, cardId = null, status = ImportStatus.NOT_A_CARD)
-                return Outcome.NOT_A_CARD
-            }
-
-            val imagePath = images.save(file.uri)
-            val timestamp = now()
-            val cardId = try {
-                cardRepository.insertCard(
-                    BusinessCard(
-                        imagePath = imagePath,
-                        sourceUri = file.uri,
-                        createdAt = timestamp,
-                        updatedAt = timestamp,
-                    ).withParsed(fields, ocr.text),
-                )
-            } catch (e: Throwable) {
-                images.delete(imagePath)
-                throw e
-            }
-            try {
-                record(file, cardId = cardId, status = ImportStatus.IMPORTED)
-            } catch (e: Throwable) {
-                // 기록 없이 명함만 남으면 다음 스캔에서 중복 등록되니 되돌려요.
-                runCatching { cardRepository.deleteCard(cardId) }
-                throw e
-            }
-            Outcome.IMPORTED
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log("명함 처리 실패: ${file.name}", e)
-            try {
-                record(file, cardId = null, status = ImportStatus.FAILED)
-            } catch (recordError: Exception) {
-                if (recordError is CancellationException) throw recordError
-                log("실패 기록 저장 실패: ${file.name}", recordError)
-            }
-            Outcome.FAILED
-        }
-    }
-
-    private suspend fun shouldProcess(file: ScanCandidate, force: Boolean): Boolean {
-        val record = cardRepository.findImport(file.uri)
-        return when (ScanRules.decide(record, force)) {
+    private suspend fun shouldProcess(file: ScanCandidate, force: Boolean, timestamp: Long): Boolean {
+        val record = cardRepository.findImport(file.key)
+        return when (ScanRules.decide(record, force, file.lastModified, file.size, timestamp)) {
             ScanRules.Decision.PROCESS -> true
             ScanRules.Decision.SKIP -> false
             ScanRules.Decision.PROCESS_IF_CARD_MISSING ->
@@ -133,56 +99,197 @@ internal class ScanProcessor(
         }
     }
 
-    private suspend fun record(file: ScanCandidate, cardId: Long?, status: ImportStatus) {
-        cardRepository.recordImport(
-            ImportRecord(
-                sourceUri = file.uri,
-                lastModified = file.lastModified,
-                size = file.size,
-                cardId = cardId,
-                status = status,
-                importedAt = now(),
-            ),
+    /**
+     * 계획의 파일을 순서대로 처리해요. 한 파일이 실패해도 다음 파일을 계속 처리해요.
+     * @param onProgress (처리한 수, 처리할 전체 수) — 전체 수는 실제로 처리할 파일 수예요.
+     */
+    suspend fun process(
+        plan: ScanPlan,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    ): ScanSummary {
+        var imported = 0
+        var notCard = 0
+        var failed = 0
+        val total = plan.toProcess.size
+        plan.toProcess.forEachIndexed { index, file ->
+            currentCoroutineContext().ensureActive()
+            when (processFile(file)) {
+                Outcome.IMPORTED -> imported++
+                Outcome.NOT_A_CARD -> notCard++
+                Outcome.FAILED -> failed++
+            }
+            onProgress(index + 1, total)
+        }
+        return ScanSummary(
+            totalFiles = plan.totalFiles,
+            imported = imported,
+            skipped = plan.skipped,
+            notCard = notCard,
+            failed = failed,
         )
     }
 
+    /** 계획 + 처리를 한 번에 (테스트·단순 호출용) */
+    suspend fun processAll(
+        files: List<ScanCandidate>,
+        force: Boolean,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    ): ScanSummary = process(plan(files, force), onProgress)
+
+    /** 파일 하나를 처리해요. 처리 여부는 [plan]에서 이미 정했어요. */
+    suspend fun processFile(file: ScanCandidate): Outcome {
+        return try {
+            val ocr = recognize(file.uri)
+            val fields = ScanRules.normalized(cardParser.parse(ocr))
+            if (ScanRules.isNotACard(ocr.text, fields)) {
+                record(file, ImportStatus.NOT_A_CARD)
+                return Outcome.NOT_A_CARD
+            }
+
+            val imagePath = images.save(file.uri)
+            val timestamp = now()
+            val cardId = try {
+                cardRepository.registerScannedCard(
+                    card = newCard(fields, ocr.text, file.key, imagePath, timestamp),
+                    record = importRecord(file, cardId = null, status = ImportStatus.IMPORTED, at = timestamp),
+                )
+            } catch (e: CancellationException) {
+                // 취소 시점에는 트랜잭션이 이미 끝났을 수도 있어 사본을 지우지 않아요(남으면 고아 정리에서 지워요).
+                throw e
+            } catch (e: Throwable) {
+                images.delete(imagePath)
+                throw e
+            }
+            discardCopyIfReused(cardId, imagePath)
+            Outcome.IMPORTED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            log("명함 처리 실패: ${file.name}", e)
+            try {
+                record(file, ImportStatus.FAILED)
+            } catch (recordError: Throwable) {
+                if (recordError is CancellationException) throw recordError
+                log("실패 기록 저장 실패: ${file.name}", recordError)
+            }
+            Outcome.FAILED
+        }
+    }
+
     /**
-     * 저장된 명함 이미지로 OCR을 다시 돌려 필드와 rawText를 덮어써요.
-     * 메모/즐겨찾기/생성 시각/이미지/원본 URI는 유지하고 updatedAt만 갱신해요.
-     * 이미지가 없거나, 인식 결과가 "명함 아님"이면(사용자 데이터를 빈 값으로 덮지 않도록) false예요.
+     * 같은 원본의 명함이 이미 있어 그 명함을 재사용했다면 방금 만든 사본은 필요 없어요.
+     * 등록은 이미 끝났으므로 여기서 실패해도 FAILED로 바꾸지 않아요(남은 사본은 고아 정리에서 지워요).
+     */
+    private suspend fun discardCopyIfReused(cardId: Long, imagePath: String) {
+        try {
+            val stored = cardRepository.getCard(cardId)
+            if (stored != null && stored.imagePath != imagePath) images.delete(imagePath)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            log("재사용 명함 확인 실패: id=$cardId", e)
+        }
+    }
+
+    private suspend fun record(file: ScanCandidate, status: ImportStatus) {
+        cardRepository.recordImport(importRecord(file, cardId = null, status = status, at = now()))
+    }
+
+    private fun importRecord(file: ScanCandidate, cardId: Long?, status: ImportStatus, at: Long) = ImportRecord(
+        sourceUri = file.key,
+        lastModified = file.lastModified,
+        size = file.size,
+        cardId = cardId,
+        status = status,
+        importedAt = at,
+        displayName = file.name,
+    )
+
+    private fun newCard(
+        fields: ParsedCardFields,
+        rawText: String,
+        sourceKey: String,
+        imagePath: String,
+        timestamp: Long,
+    ) = BusinessCard(
+        name = fields.name,
+        company = fields.company,
+        department = fields.department,
+        jobTitle = fields.jobTitle,
+        mobile = fields.mobile,
+        phone = fields.phone,
+        fax = fields.fax,
+        email = fields.email,
+        website = fields.website,
+        address = fields.address,
+        imagePath = imagePath,
+        sourceUri = sourceKey,
+        rawText = rawText,
+        createdAt = timestamp,
+        updatedAt = timestamp,
+    )
+
+    /**
+     * 명함 하나를 다시 인식해요.
+     * - 현재 폴더에서 원본에 접근할 수 있으면 원본(등록 때와 같은 해상도)으로, 아니면(또는 원본 인식이 실패하면) 사본으로 OCR해요.
+     * - OCR이 값을 찾은 필드만 바꾸고 빈 필드는 기존 값을 유지해 updateOcrFields로 저장해요(메모·즐겨찾기 보존).
+     * - 인식 결과가 "명함 아님"이면 아무것도 바꾸지 않고 false예요. Error를 포함한 모든 실패는 false예요(취소 제외).
      */
     suspend fun reprocess(cardId: Long): Boolean {
         return try {
             val card = cardRepository.getCard(cardId) ?: return false
-            val path = card.imagePath?.takeIf { it.isNotBlank() } ?: return false
-            val fileUri = images.fileUriOf(path) ?: return false
-            val ocr = recognize(fileUri)
-            val fields = cardParser.parse(ocr)
-            if (ScanRules.isNotACard(ocr.text, fields)) return false
-            cardRepository.updateCard(card.withParsed(fields, ocr.text).copy(updatedAt = now()))
+            val sources = mutableListOf<String>()
+            card.sourceUri?.takeIf { it.isNotBlank() }?.let { key -> originalOrNull(key)?.let { sources += it } }
+            card.imagePath?.takeIf { it.isNotBlank() }?.let { path -> images.fileUriOf(path)?.let { sources += it } }
+            val ocr = recognizeFirst(sources, cardId) ?: return false
+            val parsed = cardParser.parse(ocr)
+            if (ScanRules.isNotACard(ocr.text, ScanRules.normalized(parsed))) return false
+            cardRepository.updateOcrFields(
+                id = card.id,
+                fields = ScanRules.mergeOcrFields(card, parsed),
+                rawText = ocr.text,
+                imagePath = card.imagePath,
+                updatedAt = now(),
+            )
             true
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             log("명함 다시 인식 실패: id=$cardId", e)
             false
         }
     }
 
-    private fun BusinessCard.withParsed(fields: ParsedCardFields, rawText: String): BusinessCard = copy(
-        name = fields.name.trim(),
-        company = fields.company.trim(),
-        department = fields.department.trim(),
-        jobTitle = fields.jobTitle.trim(),
-        mobile = formatPhone(fields.mobile),
-        phone = formatPhone(fields.phone),
-        fax = formatPhone(fields.fax),
-        email = fields.email.trim(),
-        website = fields.website.trim(),
-        address = fields.address.trim(),
-        rawText = rawText,
-    )
+    private suspend fun originalOrNull(key: String): String? = try {
+        resolveOriginal(key)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        log("원본 접근 확인 실패", e)
+        null
+    }
 
-    /** 저장은 PhoneNumbers.format() 결과로 맞춰요 (이미 형식이 맞으면 그대로예요). */
-    private fun formatPhone(value: String): String = if (value.isBlank()) "" else PhoneNumbers.format(value)
+    private suspend fun recognizeFirst(sources: List<String>, cardId: Long): OcrResult? {
+        for (source in sources) {
+            try {
+                return recognize(source)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                log("다시 인식 중 이미지 읽기 실패(id=$cardId), 다음 이미지로 시도해요", e)
+            }
+        }
+        return null
+    }
+
+    /** 어떤 명함도 참조하지 않는 사본을 지워요. 스캔 완료 때 불러요. 실패해도 스캔 결과에는 영향이 없어요. */
+    suspend fun cleanupOrphanImages(): Int = try {
+        val referenced = cardRepository.observeCards().first().mapNotNull { it.imagePath }.toSet()
+        images.deleteOrphans(referenced)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        log("사본 폴더 정리 실패", e)
+        0
+    }
 }
