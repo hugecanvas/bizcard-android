@@ -1,17 +1,21 @@
 package com.jplee.bizcard.ui.cards
 
+import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
 import com.jplee.bizcard.domain.model.SortOrder
 import com.jplee.bizcard.ui.common.BannerAction
 import com.jplee.bizcard.ui.common.FolderChange
 import com.jplee.bizcard.ui.common.FolderFailure
+import com.jplee.bizcard.ui.common.RescanPreview
+import com.jplee.bizcard.ui.common.RescanPrompt
 import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.testing.FakeCardRepository
 import com.jplee.bizcard.ui.testing.FakeCardScanner
 import com.jplee.bizcard.ui.testing.FakeFolderManager
 import com.jplee.bizcard.ui.testing.FakeSettingsRepository
 import com.jplee.bizcard.ui.testing.MainDispatcherRule
+import com.jplee.bizcard.ui.testing.importRecord
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -20,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -33,10 +38,11 @@ class CardListViewModelTest {
 
     private val scanner = FakeCardScanner()
     private val settings = FakeSettingsRepository()
+    private val repo = FakeCardRepository()
     private val clock = 1_000L
 
     private fun viewModel() = CardListViewModel(
-        cardRepository = FakeCardRepository(),
+        cardRepository = repo,
         settingsRepository = settings,
         folderManager = FakeFolderManager(),
         cardScanner = scanner,
@@ -71,9 +77,86 @@ class CardListViewModelTest {
         scanner.mutableState.value = ScanState.Finished(ScanSummary(notCard = 2), finishedAt = 2_000L)
         runCurrent()
         assertEquals(
-            listOf(CardListEvent.Message("사진 2장을 명함으로 인식하지 못했어요", SnackAction.OPEN_SETTINGS)),
+            listOf(CardListEvent.Message("사진 2장을 명함으로 인식하지 못했어요", SnackAction.OPEN_UNRECOGNIZED)),
             events,
         )
+    }
+
+    // ---------- 인식하지 못한 사진으로 가는 길 (Producer#2 N4) ----------
+
+    @Test
+    fun `인식하지 못한 사진이 있으면 목록 위 한 줄을 보이고 누르면 그 목록 시트를 연다`() = runTest(main.dispatcher) {
+        repo.imports.value = listOf(
+            importRecord("a", ImportStatus.IMPORTED, cardId = 1),
+            importRecord("b", ImportStatus.NOT_A_CARD, displayName = "IMG_0001.jpg"),
+            importRecord("c", ImportStatus.FAILED, displayName = "IMG_0002.jpg"),
+        )
+        val vm = viewModel()
+        backgroundScope.launch { vm.unrecognized.collect {} }
+        runCurrent()
+
+        assertEquals(setOf("b", "c"), vm.unrecognized.value.map { it.sourceUri }.toSet())
+        assertEquals("인식하지 못한 사진 2장 · 보기", UiTexts.unrecognizedNotice(vm.unrecognized.value.size))
+        assertFalse(vm.showUnrecognized.value)
+
+        vm.openUnrecognized()
+        assertTrue(vm.showUnrecognized.value)
+        vm.closeUnrecognized()
+        assertFalse(vm.showUnrecognized.value)
+    }
+
+    @Test
+    fun `인식하지 못한 사진이 없으면 한 줄을 두지 않고 시트도 열지 않는다`() = runTest(main.dispatcher) {
+        repo.imports.value = listOf(importRecord("a", ImportStatus.IMPORTED, cardId = 1))
+        val vm = viewModel()
+        backgroundScope.launch { vm.unrecognized.collect {} }
+        runCurrent()
+
+        assertTrue(vm.unrecognized.value.isEmpty())
+        assertNull(UiTexts.unrecognizedNotice(vm.unrecognized.value.size))
+        vm.openUnrecognized()
+        assertFalse(vm.showUnrecognized.value)
+    }
+
+    @Test
+    fun `완료 스낵바의 자세히는 인식하지 못한 사진 목록 시트를 바로 연다`() = runTest(main.dispatcher) {
+        val vm = viewModel()
+        val events = collectEvents(vm)
+        backgroundScope.launch { vm.unrecognized.collect {} }
+        runCurrent()
+
+        repo.imports.value = listOf(importRecord("b", ImportStatus.NOT_A_CARD), importRecord("c", ImportStatus.NOT_A_CARD))
+        scanner.mutableState.value = ScanState.Finished(ScanSummary(notCard = 2), finishedAt = 2_000L)
+        runCurrent()
+        val action = (events.single() as CardListEvent.Message).action!!
+
+        vm.onSnackAction(action)
+
+        assertEquals(SnackAction.OPEN_UNRECOGNIZED, action)
+        assertTrue(vm.showUnrecognized.value)
+        assertEquals(2, vm.unrecognized.value.size)
+    }
+
+    @Test
+    fun `시트의 전체 다시 스캔은 시트를 닫고 건수를 확인한 뒤에만 강제 스캔한다`() = runTest(main.dispatcher) {
+        repo.imports.value = listOf(importRecord("b", ImportStatus.NOT_A_CARD), importRecord("d", ImportStatus.IMPORTED))
+        val vm = viewModel()
+        val events = collectEvents(vm)
+        backgroundScope.launch { vm.unrecognized.collect {} }
+        runCurrent()
+        vm.openUnrecognized()
+
+        vm.requestRescan()
+        runCurrent()
+        assertFalse(vm.showUnrecognized.value)
+        assertEquals(RescanPreview(deleted = 1, notCard = 1, failed = 0), vm.rescanPreview.value)
+        assertTrue("확인 전에는 스캔하지 않아요", scanner.requests.isEmpty())
+
+        vm.confirmRescan()
+        runCurrent()
+        assertNull(vm.rescanPreview.value)
+        assertEquals(listOf(true), scanner.requests)
+        assertEquals(listOf(RescanPrompt.STARTED_MESSAGE), messages(events))
     }
 
     @Test

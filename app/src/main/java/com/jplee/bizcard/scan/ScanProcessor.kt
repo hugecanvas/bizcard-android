@@ -38,6 +38,9 @@ internal data class ScanPlan(
     val skipped: Int get() = totalFiles - toProcess.size
 }
 
+/** 계획을 처리한 결과. [stopped]면 폴더가 바뀌어 중간에 멈췄고, 남은 파일은 처리·기록하지 않았어요. */
+internal data class ProcessResult(val summary: ScanSummary, val stopped: Boolean)
+
 /** 명함 이미지 사본 저장소 (Android 구현: [CardImageStore]) */
 internal interface CardImages {
     /** 원본을 앱 내부 cards 폴더에 복사하고 절대 경로를 돌려줘요. */
@@ -72,7 +75,14 @@ internal class ScanProcessor(
     private val log: (message: String, error: Throwable?) -> Unit = { _, _ -> },
 ) {
 
-    enum class Outcome { IMPORTED, NOT_A_CARD, FAILED }
+    enum class Outcome {
+        IMPORTED,
+        NOT_A_CARD,
+        FAILED,
+
+        /** 처리 중 폴더가 바뀌어 실패를 기록하지 않고 멈춤 (이전 폴더 권한 해제로 읽기가 실패한 경우 등) */
+        STOPPED,
+    }
 
     /**
      * 처리 기록을 보고 실제로 처리할 파일만 골라요. 기록 조회가 실패한 파일은 처리 대상에 넣어요
@@ -123,27 +133,47 @@ internal class ScanProcessor(
     suspend fun process(
         plan: ScanPlan,
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
-    ): ScanSummary {
+    ): ScanSummary = processUntil(plan, isStillCurrent = { true }, onProgress = onProgress).summary
+
+    /**
+     * [process]와 같지만, 파일 하나를 처리하기 전마다 [isStillCurrent]로 스캔을 시작한 폴더가 아직 설정의
+     * 폴더인지 확인해요. 바뀌었으면 그 자리에서 멈추고 그때까지의 결과를 돌려줘요(남은 파일은 처리·기록하지 않음).
+     * 처리하던 파일이 실패했는데 그 사이 폴더가 바뀌었다면(이전 폴더 권한 해제로 읽기 실패 등) FAILED로
+     * 기록하지 않고 멈춰요.
+     */
+    suspend fun processUntil(
+        plan: ScanPlan,
+        isStillCurrent: suspend () -> Boolean,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
+    ): ProcessResult {
         var imported = 0
         var notCard = 0
         var failed = 0
+        var stopped = false
         val total = plan.toProcess.size
-        plan.toProcess.forEachIndexed { index, file ->
+        for ((index, file) in plan.toProcess.withIndex()) {
             currentCoroutineContext().ensureActive()
-            when (processFile(file)) {
+            if (!stillCurrent(isStillCurrent)) {
+                stopped = true
+                break
+            }
+            when (processFile(file, isStillCurrent)) {
                 Outcome.IMPORTED -> imported++
                 Outcome.NOT_A_CARD -> notCard++
                 Outcome.FAILED -> if (file.key !in plan.previouslyFailedKeys) failed++
+                Outcome.STOPPED -> stopped = true
             }
+            if (stopped) break
             onProgress(index + 1, total)
         }
-        return ScanSummary(
+        val summary = ScanSummary(
             totalFiles = plan.totalFiles,
             imported = imported,
             skipped = plan.skipped,
             notCard = notCard,
             failed = failed,
         )
+        return ProcessResult(summary, stopped)
     }
 
     /** 계획 + 처리를 한 번에 (테스트·단순 호출용) */
@@ -153,12 +183,23 @@ internal class ScanProcessor(
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> },
     ): ScanSummary = process(plan(files, force), onProgress)
 
-    /** 파일 하나를 처리해요. 처리 여부는 [plan]에서 이미 정했어요. */
-    suspend fun processFile(file: ScanCandidate): Outcome {
+    /**
+     * 파일 하나를 처리해요. 처리 여부는 [plan]에서 이미 정했어요.
+     * @param isStillCurrent 실패하거나 "명함 아님"으로 판정했을 때 불러요. false(그 사이 폴더가 바뀜)면
+     *   이전 폴더 권한 해제로 읽기가 실패했거나 비어 보였을 수 있어 기록하지 않고 [Outcome.STOPPED]예요.
+     */
+    suspend fun processFile(
+        file: ScanCandidate,
+        isStillCurrent: suspend () -> Boolean = { true },
+    ): Outcome {
         return try {
             val ocr = recognize(file.uri)
             val fields = ScanRules.normalized(cardParser.parse(ocr))
             if (ScanRules.isNotACard(ocr.text, fields)) {
+                if (!stillCurrent(isStillCurrent)) {
+                    log("폴더가 바뀌어 처리를 멈춰요(명함 아님 기록 안 함): ${file.name}", null)
+                    return Outcome.STOPPED
+                }
                 record(file, ImportStatus.NOT_A_CARD)
                 return Outcome.NOT_A_CARD
             }
@@ -182,6 +223,11 @@ internal class ScanProcessor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            if (!stillCurrent(isStillCurrent)) {
+                // 처리하던 중에 폴더가 바뀌었어요. 이전 폴더 권한이 해제돼 실패했을 수 있으니 기록하지 않아요.
+                log("폴더가 바뀌어 처리를 멈춰요(실패 기록 안 함): ${file.name}", e)
+                return Outcome.STOPPED
+            }
             log("명함 처리 실패: ${file.name}", e)
             try {
                 record(file, ImportStatus.FAILED)
@@ -206,6 +252,16 @@ internal class ScanProcessor(
         } catch (e: Throwable) {
             log("재사용 명함 확인 실패: id=$cardId", e)
         }
+    }
+
+    /** 폴더 확인 자체가 실패하면(취소 제외) 멈추지 않고 계속해요. */
+    private suspend fun stillCurrent(check: suspend () -> Boolean): Boolean = try {
+        check()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        log("폴더 변경 확인 실패, 계속 처리해요", e)
+        true
     }
 
     private suspend fun record(file: ScanCandidate, status: ImportStatus) {
@@ -316,6 +372,20 @@ internal class ScanProcessor(
             }
         }
         return null
+    }
+
+    /**
+     * 폴더를 끝까지 읽고 끝까지 처리한 스캔에서만 불러요. 이번 목록에 없는 파일의 "명함 아님·처리 실패" 기록을
+     * 지워요(지운 명함의 IMPORTED 기록은 저장소가 남겨요). 실패해도 스캔 결과에는 영향이 없어요.
+     * @return 지운 기록 수 (실패하면 0)
+     */
+    suspend fun pruneUnrecognized(presentKeys: Set<String>): Int = try {
+        cardRepository.pruneUnrecognizedImports(presentKeys)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        log("지운 사진의 인식 실패 기록 정리 실패", e)
+        0
     }
 
     /** 어떤 명함도 참조하지 않는 사본을 지워요. 스캔 완료 때 불러요. 실패해도 스캔 결과에는 영향이 없어요. */

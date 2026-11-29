@@ -162,6 +162,23 @@ internal class FakeCardRepository : CardRepository {
     override suspend fun setFavorite(id: Long, favorite: Boolean) {
         cards[id]?.let { cards[id] = it.copy(favorite = favorite) }
     }
+
+    /** pruneUnrecognizedImports 호출 기록(넘겨받은 키 집합) */
+    val pruneCalls = mutableListOf<Set<String>>()
+    var pruneError: (() -> Throwable)? = null
+
+    /** Room 구현과 같은 약속: 목록에 없는 NOT_A_CARD·FAILED(cardId 없음)만 지우고 IMPORTED는 남겨요. */
+    override suspend fun pruneUnrecognizedImports(presentKeys: Set<String>): Int {
+        pruneCalls += presentKeys
+        pruneError?.let { throw it() }
+        val stale = imports.values.filter {
+            it.cardId == null &&
+                (it.status == ImportStatus.NOT_A_CARD || it.status == ImportStatus.FAILED) &&
+                it.sourceUri !in presentKeys
+        }
+        stale.forEach { imports.remove(it.sourceUri) }
+        return stale.size
+    }
 }
 
 internal class FakeSettingsRepository(folderUri: String? = null) : SettingsRepository {
@@ -199,9 +216,12 @@ internal class FakeOcr {
     val texts = mutableMapOf<String, String>()
     val errors = mutableMapOf<String, Throwable>()
     val calls = mutableListOf<String>()
+    /** 이 URI를 인식하기 시작할 때 실행할 일 (스캔 중 폴더 변경 재현용) */
+    val onRecognize = mutableMapOf<String, suspend () -> Unit>()
 
     suspend fun recognize(uri: String): OcrResult {
         calls += uri
+        onRecognize[uri]?.invoke()
         errors[uri]?.let { throw it }
         val text = texts[uri] ?: throw java.io.IOException("디코드 실패: $uri")
         return OcrResult(text = text, lines = text.lines().map { com.jplee.bizcard.domain.model.OcrLine(it) })

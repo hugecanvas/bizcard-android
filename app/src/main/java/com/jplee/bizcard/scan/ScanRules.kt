@@ -72,7 +72,9 @@ internal object ScanRules {
      * - 기록 없음: 처리
      * - FAILED: 강제 스캔이면 항상, 일반 스캔이면 파일이 바뀌었거나(lastModified/size)
      *   마지막 시도 후 [FAILED_RETRY_INTERVAL_MS]가 지났을 때만 처리
-     * - 그 밖(IMPORTED, NOT_A_CARD): 일반 스캔은 건너뜀. 강제 스캔은 연결된 명함이 없으면 처리
+     * - NOT_A_CARD: 강제 스캔이면 항상, 일반 스캔이면 파일이 바뀌었을 때만(lastModified/size) 처리
+     *   (같은 이름으로 다시 찍어 덮어쓴 사진을 다시 보도록)
+     * - IMPORTED: 일반 스캔은 건너뜀(파일이 바뀌어도). 강제 스캔은 연결된 명함이 없으면 처리
      */
     fun decide(
         record: ImportRecord?,
@@ -88,6 +90,8 @@ internal object ScanRules {
             } else {
                 Decision.SKIP
             }
+        record.status == ImportStatus.NOT_A_CARD && !force ->
+            if (isChanged(record, lastModified, size)) Decision.PROCESS else Decision.SKIP
         !force -> Decision.SKIP
         record.cardId == null -> Decision.PROCESS
         else -> Decision.PROCESS_IF_CARD_MISSING

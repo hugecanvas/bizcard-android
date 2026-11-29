@@ -57,7 +57,11 @@ class ScanRulesTest {
             Row("IMPORTED(cardId 없음 = 지운 명함) / 강제", record(ImportStatus.IMPORTED, null), true, Decision.PROCESS),
             Row("NOT_A_CARD / 일반", record(ImportStatus.NOT_A_CARD, null), false, Decision.SKIP),
             Row("NOT_A_CARD, 1시간 뒤 / 일반", record(ImportStatus.NOT_A_CARD, null), false, Decision.SKIP, now = 3_000L + hour * 5),
+            Row("NOT_A_CARD, 수정 시각 바뀜 / 일반", record(ImportStatus.NOT_A_CARD, null), false, Decision.PROCESS, lastModified = 1_001L),
+            Row("NOT_A_CARD, 크기 바뀜 / 일반", record(ImportStatus.NOT_A_CARD, null), false, Decision.PROCESS, size = 2_001L),
             Row("NOT_A_CARD / 강제", record(ImportStatus.NOT_A_CARD, null), true, Decision.PROCESS),
+            Row("NOT_A_CARD, 파일 바뀜 / 강제", record(ImportStatus.NOT_A_CARD, null), true, Decision.PROCESS, size = 2_001L),
+            Row("IMPORTED(cardId 없음), 파일 바뀜 / 일반", record(ImportStatus.IMPORTED, null), false, Decision.SKIP, lastModified = 1_001L),
         )
         table.forEach { row ->
             assertEquals(

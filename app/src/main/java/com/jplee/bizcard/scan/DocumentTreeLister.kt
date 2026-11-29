@@ -16,37 +16,45 @@ internal class DocumentTreeLister(context: Context) {
 
     private val appContext = context.applicationContext
 
-    /** @return 오래된 파일부터 (먼저 찍은 명함이 먼저 등록되도록) */
-    fun listImages(treeUri: Uri): List<ScanCandidate> {
+    /**
+     * @return 오래된 파일부터 (먼저 찍은 명함이 먼저 등록되도록). 하위 폴더를 하나라도 못 읽었으면
+     *   [FolderListing.complete]가 false예요(그 목록으로는 지운 사진의 기록을 정리하지 않아요).
+     */
+    fun listImages(treeUri: Uri): FolderListing {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
         if (treeUri.authority.isNullOrBlank()) throw IOException("폴더 주소에 authority가 없어요: $treeUri")
         val found = mutableListOf<ScanCandidate>()
-        collect(treeUri, rootId, depth = 0, out = found, visited = HashSet())
-        return found.sortedWith(compareBy<ScanCandidate>({ it.lastModified }, { it.name }))
+        val complete = collect(treeUri, rootId, depth = 0, out = found, visited = HashSet())
+        return FolderListing(
+            files = found.sortedWith(compareBy<ScanCandidate>({ it.lastModified }, { it.name })),
+            complete = complete,
+        )
     }
 
+    /** @return 이 폴더와 그 아래를 빠짐없이 읽었으면 true */
     private fun collect(
         treeUri: Uri,
         parentId: String,
         depth: Int,
         out: MutableList<ScanCandidate>,
         visited: MutableSet<String>,
-    ) {
-        if (!visited.add(parentId)) return
+    ): Boolean {
+        if (!visited.add(parentId)) return true
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
         val subFolders = mutableListOf<String>()
         val cursor = appContext.contentResolver.query(childrenUri, PROJECTION, null, null, null)
         if (cursor == null) {
             if (depth == 0) throw IOException("명함 폴더 목록을 읽지 못했어요: $treeUri")
-            return
+            return false
         }
+        var complete = true
         cursor.use { c ->
             val idIndex = c.getColumnIndex(Document.COLUMN_DOCUMENT_ID)
             val nameIndex = c.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
             val mimeIndex = c.getColumnIndex(Document.COLUMN_MIME_TYPE)
             val modifiedIndex = c.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
             val sizeIndex = c.getColumnIndex(Document.COLUMN_SIZE)
-            if (idIndex < 0) return
+            if (idIndex < 0) return false
             while (c.moveToNext()) {
                 val documentId = c.stringOrNull(idIndex) ?: continue
                 val name = c.stringOrNull(nameIndex).orEmpty()
@@ -69,14 +77,16 @@ internal class DocumentTreeLister(context: Context) {
         }
         for (folderId in subFolders) {
             try {
-                collect(treeUri, folderId, depth + 1, out, visited)
+                if (!collect(treeUri, folderId, depth + 1, out, visited)) complete = false
             } catch (e: SecurityException) {
                 throw e
             } catch (e: Exception) {
-                // 하위 폴더 하나를 못 읽어도 나머지는 계속 스캔해요.
+                // 하위 폴더 하나를 못 읽어도 나머지는 계속 스캔해요(이 목록은 "끝까지 읽지 못함"으로 표시).
                 Log.w(TAG, "하위 폴더를 읽지 못했어요: $folderId", e)
+                complete = false
             }
         }
+        return complete
     }
 
     private fun Cursor.stringOrNull(index: Int): String? =

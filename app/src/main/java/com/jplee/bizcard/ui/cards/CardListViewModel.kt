@@ -15,14 +15,18 @@ import com.jplee.bizcard.domain.CardScanner
 import com.jplee.bizcard.domain.FolderManager
 import com.jplee.bizcard.domain.SettingsRepository
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.SortOrder
 import com.jplee.bizcard.ui.common.BannerAction
 import com.jplee.bizcard.ui.common.FolderChange
 import com.jplee.bizcard.ui.common.FolderChangeResult
 import com.jplee.bizcard.ui.common.FolderStatus
+import com.jplee.bizcard.ui.common.RescanPreview
+import com.jplee.bizcard.ui.common.RescanPrompt
 import com.jplee.bizcard.ui.common.ScanAnnouncer
 import com.jplee.bizcard.ui.common.UiTexts
+import com.jplee.bizcard.ui.common.UnrecognizedImports
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,8 +56,8 @@ enum class SnackAction(val label: String) {
     /** 최근순으로 바꾸고 목록 맨 위로 */
     SHOW_NEWEST("보기"),
 
-    /** 설정의 "인식하지 못한 사진" 확인 */
-    OPEN_SETTINGS("자세히"),
+    /** "인식하지 못한 사진" 목록 시트를 바로 열어요 */
+    OPEN_UNRECOGNIZED("자세히"),
 }
 
 sealed interface CardListEvent {
@@ -123,6 +127,20 @@ class CardListViewModel(
 
     private val announcer = ScanAnnouncer(createdAt = now())
 
+    /** 명함으로 등록되지 않은 사진(명함 아님, 처리 실패). 1장 이상이면 목록 위에 한 줄로 알려요. */
+    val unrecognized: StateFlow<List<ImportRecord>> =
+        UnrecognizedImports.observe(cardScanner, cardRepository)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** "인식하지 못한 사진" 목록 시트를 열었는지. ViewModel에 두어 회전해도 유지돼요. */
+    private val _showUnrecognized = MutableStateFlow(false)
+    val showUnrecognized: StateFlow<Boolean> = _showUnrecognized.asStateFlow()
+
+    private val rescan = RescanPrompt(viewModelScope, cardRepository, cardScanner)
+
+    /** 시트의 "전체 다시 스캔" 확인 다이얼로그. null이면 닫힘 */
+    val rescanPreview: StateFlow<RescanPreview?> = rescan.preview
+
     init {
         // 화면이 다른 곳(상세 등)에 가 있어도 완료 알림을 놓치지 않도록 ViewModel 범위에서 관찰해요.
         viewModelScope.launch {
@@ -131,13 +149,45 @@ class CardListViewModel(
                     val message = UiTexts.scanResultMessage(summary) ?: return@let
                     val action = when {
                         summary.imported > 0 -> SnackAction.SHOW_NEWEST
-                        else -> SnackAction.OPEN_SETTINGS
+                        else -> SnackAction.OPEN_UNRECOGNIZED
                     }
                     _events.send(CardListEvent.Message(message, action))
                 }
             }
         }
     }
+
+    /** 스낵바 동작 버튼을 눌렀을 때 */
+    fun onSnackAction(action: SnackAction) {
+        when (action) {
+            SnackAction.SHOW_NEWEST -> showNewest()
+            SnackAction.OPEN_UNRECOGNIZED -> openUnrecognized()
+        }
+    }
+
+    /**
+     * "인식하지 못한 사진 N장 · 보기" 또는 스낵바 "자세히": 목록 시트를 바로 열어요.
+     * 보여줄 사진이 없으면 열지 않아요(빈 시트가 뜨거나, 나중에 사진이 생겼을 때 갑자기 열리지 않게).
+     */
+    fun openUnrecognized() {
+        if (unrecognized.value.isNotEmpty()) _showUnrecognized.value = true
+    }
+
+    fun closeUnrecognized() {
+        _showUnrecognized.value = false
+    }
+
+    /** 시트의 "전체 다시 스캔": 시트를 닫고 다시 처리될 건수를 보여주는 확인 다이얼로그를 띄워요. */
+    fun requestRescan() {
+        closeUnrecognized()
+        rescan.request()
+    }
+
+    fun confirmRescan() {
+        if (rescan.confirm()) _events.trySend(CardListEvent.Message(RescanPrompt.STARTED_MESSAGE))
+    }
+
+    fun dismissRescan() = rescan.dismiss()
 
     fun onQueryChange(value: String) {
         query = value

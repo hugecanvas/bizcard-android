@@ -110,6 +110,90 @@ class ScanProcessorTest {
         assertEquals(ScanSummary(totalFiles = 4, imported = 1, skipped = 1, notCard = 1, failed = 1), summary)
     }
 
+    // ---------- 명함 아님 사진 다시 처리 (Producer#2 N5) ----------
+
+    @Test
+    fun `명함 아님 사진은 그대로면 건너뛰고 같은 이름으로 바꿔 넣으면 일반 스캔에서 다시 처리해요`() = runTest {
+        val a = candidate("primary:Pictures/명함/IMG_0001.jpg", lastModified = 1_000L, size = 2_000L)
+        ocr.texts[a.uri] = "abc"
+        assertEquals(ScanSummary(totalFiles = 1, notCard = 1), processor.processAll(listOf(a), force = false))
+
+        assertEquals(ScanSummary(totalFiles = 1, skipped = 1), processor.processAll(listOf(a), force = false))
+        assertEquals("바뀌지 않았으면 OCR을 다시 하지 않아요", 1, ocr.calls.size)
+
+        // PC에서 같은 이름으로 덮어써서 수정 시각과 크기가 바뀌었어요.
+        val retaken = a.copy(lastModified = 5_000L, size = 3_000L)
+        ocr.texts[retaken.uri] = CARD_TEXT
+        assertEquals(ScanSummary(totalFiles = 1, imported = 1), processor.processAll(listOf(retaken), force = false))
+        assertEquals(ImportStatus.IMPORTED, repository.imports.getValue(a.key).status)
+        assertEquals(1, repository.cards.size)
+    }
+
+    // ---------- 폴더 변경 시 멈춤 (Producer#2 N1) ----------
+
+    @Test
+    fun `파일마다 폴더를 확인하고 바뀌면 남은 파일을 처리하지 않고 멈춰요`() = runTest {
+        val a = candidate("primary:Pictures/명함/a.jpg")
+        val b = candidate("primary:Pictures/명함/b.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+        ocr.texts[b.uri] = CARD_TEXT
+        var current = true
+        ocr.onRecognize[a.uri] = { current = false }
+        val progress = mutableListOf<Pair<Int, Int>>()
+
+        val result = processor.processUntil(processor.plan(listOf(a, b), force = false), { current }) { done, total ->
+            progress += done to total
+        }
+
+        assertEquals(ProcessResult(ScanSummary(totalFiles = 2, imported = 1), stopped = true), result)
+        assertEquals(listOf(1 to 2), progress)
+        assertEquals(setOf(a.key), repository.imports.keys)
+    }
+
+    @Test
+    fun `처리 중 폴더가 바뀌어 실패하면 FAILED로 기록하지 않고 STOPPED예요`() = runTest {
+        val a = candidate("primary:Pictures/명함/a.jpg")
+        ocr.errors[a.uri] = SecurityException("권한 해제됨")
+
+        assertEquals(Outcome.STOPPED, processor.processFile(a, isStillCurrent = { false }))
+        assertTrue(repository.imports.isEmpty())
+        // 폴더가 그대로면 지금처럼 FAILED예요.
+        assertEquals(Outcome.FAILED, processor.processFile(a, isStillCurrent = { true }))
+        assertEquals(ImportStatus.FAILED, repository.imports.getValue(a.key).status)
+    }
+
+    @Test
+    fun `처리 중 폴더가 바뀌어 비어 보인 사진은 명함 아님으로 기록하지 않아요`() = runTest {
+        val blank = candidate("primary:Pictures/명함/blank.jpg")
+        ocr.texts[blank.uri] = ""
+
+        assertEquals(Outcome.STOPPED, processor.processFile(blank, isStillCurrent = { false }))
+        assertTrue(repository.imports.isEmpty())
+        // 폴더 확인이 실패하면 멈추지 않고 지금처럼 기록해요.
+        assertEquals(Outcome.NOT_A_CARD, processor.processFile(blank, isStillCurrent = { throw IllegalStateException("설정 오류") }))
+        assertEquals(ImportStatus.NOT_A_CARD, repository.imports.getValue(blank.key).status)
+    }
+
+    @Test
+    fun `처음부터 폴더가 바뀌어 있으면 아무것도 처리하지 않아요`() = runTest {
+        val a = candidate("primary:Pictures/명함/a.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+
+        val result = processor.processUntil(processor.plan(listOf(a), force = false), { false })
+
+        assertEquals(ProcessResult(ScanSummary(totalFiles = 1), stopped = true), result)
+        assertTrue(ocr.calls.isEmpty())
+        assertTrue(repository.imports.isEmpty())
+    }
+
+    @Test
+    fun `기록 정리가 실패하면 0을 돌려주고 로그만 남겨요`() = runTest {
+        repository.pruneError = { IllegalStateException("DB 오류") }
+
+        assertEquals(0, processor.pruneUnrecognized(setOf("k")))
+        assertTrue(logs.any { "정리 실패" in it })
+    }
+
     // ---------- 실패 건수 (Checker#2 P3-2: 같은 깨진 파일 알림 반복) ----------
 
     @Test

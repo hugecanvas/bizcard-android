@@ -117,4 +117,11 @@ class RoomCardRepository(
         importDao.observeUnrecognized()
             .map { entities -> entities.map { it.toDomain() } }
             .distinctUntilChanged()
+
+    /**
+     * 이번 폴더 목록에 없는 파일의 명함 아님·실패 기록(cardId 없음)을 한 트랜잭션으로 지워요.
+     * 지운 명함의 기록(IMPORTED, cardId 없음)은 남겨요.
+     */
+    override suspend fun pruneUnrecognizedImports(presentKeys: Set<String>): Int =
+        importDao.pruneUnrecognized(presentKeys)
 }

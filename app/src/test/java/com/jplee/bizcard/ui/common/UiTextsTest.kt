@@ -102,6 +102,14 @@ class UiTextsTest {
     }
 
     @Test
+    fun `목록 화면 한 줄은 인식하지 못한 사진이 1장 이상일 때만 보여요`() {
+        assertEquals(null, UiTexts.unrecognizedNotice(0))
+        assertEquals(null, UiTexts.unrecognizedNotice(-1))
+        assertEquals("인식하지 못한 사진 1장 · 보기", UiTexts.unrecognizedNotice(1))
+        assertEquals("인식하지 못한 사진 12장 · 보기", UiTexts.unrecognizedNotice(12))
+    }
+
+    @Test
     fun `전체 다시 스캔 미리보기는 명함과 연결되지 않은 기록만 센다`() {
         val records = listOf(
             record("a", status = ImportStatus.IMPORTED, cardId = 1),

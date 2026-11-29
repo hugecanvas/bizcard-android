@@ -111,6 +111,10 @@ object UiTexts {
     /** 설정 항목: "인식하지 못한 사진 N장" */
     fun unrecognizedLabel(count: Int): String = "인식하지 못한 사진 ${count}장"
 
+    /** 목록 화면 한 줄: 인식하지 못한 사진이 1장 이상일 때만 "인식하지 못한 사진 N장 · 보기", 없으면 null */
+    fun unrecognizedNotice(count: Int): String? =
+        if (count > 0) joinDot(unrecognizedLabel(count), "보기") else null
+
     const val UNRECOGNIZED_GUIDE = "다시 찍어 폴더에 넣거나 '전체 다시 스캔'으로 다시 시도할 수 있어요."
 
     /** 인식하지 못한 사유 */

@@ -43,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,15 +58,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.SortOrder
 import com.jplee.bizcard.ui.actions.ContactActions
 import com.jplee.bizcard.ui.common.BannerAction
 import com.jplee.bizcard.ui.common.CardImage
 import com.jplee.bizcard.ui.common.CenteredMessage
 import com.jplee.bizcard.ui.common.FavoriteStar
+import com.jplee.bizcard.ui.common.RescanConfirmDialog
 import com.jplee.bizcard.ui.common.StatusBannerView
 import com.jplee.bizcard.ui.common.StatusBanners
 import com.jplee.bizcard.ui.common.UiTexts
+import com.jplee.bizcard.ui.common.UnrecognizedNotice
+import com.jplee.bizcard.ui.common.UnrecognizedSheet
 import com.jplee.bizcard.ui.common.rememberFolderPicker
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,13 +88,20 @@ fun CardListScreen(
     val folderStatus by vm.folderStatus.collectAsStateWithLifecycle()
     val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
     val scrollToTopRequested by vm.scrollToTopRequested.collectAsStateWithLifecycle()
+    val unrecognized by vm.unrecognized.collectAsStateWithLifecycle()
+    val showUnrecognized by vm.showUnrecognized.collectAsStateWithLifecycle()
+    val rescanPreview by vm.rescanPreview.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val currentOnOpenSettings by rememberUpdatedState(onOpenSettings)
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onResume() }
+
+    // 시트를 연 채로 목록이 비면(다시 스캔으로 모두 등록됨 등) 시트를 닫아요.
+    LaunchedEffect(showUnrecognized, unrecognized.isEmpty()) {
+        if (showUnrecognized && unrecognized.isEmpty()) vm.closeUnrecognized()
+    }
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->
@@ -104,13 +114,7 @@ fun CardListScreen(
                         withDismissAction = action != null,
                         duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
                     )
-                    if (snack == SnackbarResult.ActionPerformed) {
-                        when (action) {
-                            SnackAction.SHOW_NEWEST -> vm.showNewest()
-                            SnackAction.OPEN_SETTINGS -> currentOnOpenSettings()
-                            null -> Unit
-                        }
-                    }
+                    if (snack == SnackbarResult.ActionPerformed && action != null) vm.onSnackAction(action)
                 }
             }
         }
@@ -203,6 +207,15 @@ fun CardListScreen(
                 )
             }
 
+            // 인식하지 못한 사진이 있으면 (빈 목록일 때도) 한 줄로 알리고, 누르면 그 목록 시트를 바로 열어요.
+            UiTexts.unrecognizedNotice(unrecognized.size)?.let { notice ->
+                UnrecognizedNotice(
+                    text = notice,
+                    onClick = vm::openUnrecognized,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = vm::refresh,
@@ -246,6 +259,19 @@ fun CardListScreen(
                 }
             }
         }
+    }
+
+    if (showUnrecognized && unrecognized.isNotEmpty()) {
+        UnrecognizedSheet(
+            records = unrecognized,
+            onDismiss = vm::closeUnrecognized,
+            onRescan = vm::requestRescan,
+            rescanEnabled = scanState !is ScanState.Running,
+        )
+    }
+
+    rescanPreview?.let { preview ->
+        RescanConfirmDialog(preview = preview, onConfirm = vm::confirmRescan, onDismiss = vm::dismissRescan)
     }
 }
 
