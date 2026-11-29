@@ -36,6 +36,21 @@ class ZoomMathTest {
     }
 
     @Test
+    fun `확대 축소 버튼은 한 단계씩 바꾸고 1배와 5배에서 멈춘다`() {
+        assertEquals(1.5f, ZoomMath.stepScale(1f, zoomIn = true), eps)
+        assertEquals(2.25f, ZoomMath.stepScale(1.5f, zoomIn = true), eps)
+        assertEquals(5f, ZoomMath.stepScale(4f, zoomIn = true), eps)
+        assertEquals(1.5f, ZoomMath.stepScale(2.25f, zoomIn = false), eps)
+        // 거의 1배가 되면 1배로 맞춰요.
+        assertEquals(1f, ZoomMath.stepScale(1.5f, zoomIn = false), eps)
+        assertEquals(1f, ZoomMath.stepScale(1f, zoomIn = false), eps)
+        assertEquals(false, ZoomMath.canZoomOut(1f))
+        assertEquals(true, ZoomMath.canZoomOut(1.5f))
+        assertEquals(false, ZoomMath.canZoomIn(5f))
+        assertEquals(true, ZoomMath.canZoomIn(4.9f))
+    }
+
+    @Test
     fun `핀치 중심점은 확대 후에도 제자리에 머문다`() {
         val oldScale = 1f
         val newScale = 2f

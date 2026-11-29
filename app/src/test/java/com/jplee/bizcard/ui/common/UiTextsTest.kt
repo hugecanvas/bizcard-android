@@ -1,10 +1,15 @@
 package com.jplee.bizcard.ui.common
 
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.ImportRecord
+import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
+import com.jplee.bizcard.domain.model.SortOrder
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 
@@ -26,73 +31,149 @@ class UiTextsTest {
     }
 
     @Test
-    fun `스캔 진행 문구`() {
+    fun `진행 문구는 처리할 파일이 있을 때만 보인다`() {
         assertEquals("명함 분석 중 3/10", UiTexts.scanProgress(ScanState.Running(3, 10)))
-        assertEquals("명함 폴더 확인 중…", UiTexts.scanProgress(ScanState.Running(0, 0)))
+        assertNull(UiTexts.scanProgress(ScanState.Running(0, 0)))
         assertNull(UiTexts.scanProgress(ScanState.Idle))
         assertNull(UiTexts.scanProgress(ScanState.Failed("x")))
     }
 
     @Test
-    fun `빈 상태와 검색 결과 없음 문구를 구분한다`() {
+    fun `완료 알림은 새 명함, 명함 아님, 처리 실패를 이어 붙인다`() {
+        assertEquals("새 명함 3장을 등록했어요", UiTexts.scanResultMessage(ScanSummary(imported = 3)))
         assertEquals(
-            "아직 명함이 없어요.\n지정한 폴더('명함')에 명함 사진을 넣으면 자동으로 등록돼요.",
-            UiTexts.emptyCardsMessage("명함"),
+            "새 명함 2장을 등록했어요. 1장은 명함으로 인식하지 못했어요",
+            UiTexts.scanResultMessage(ScanSummary(imported = 2, notCard = 1)),
         )
         assertEquals(
-            "아직 명함이 없어요.\n지정한 폴더('명함')에 명함 사진을 넣으면 자동으로 등록돼요.",
-            UiTexts.emptyCardsMessage(null),
+            "새 명함 2장을 등록했어요. 1장은 명함으로 인식하지 못했어요. 4장은 처리하지 못했어요",
+            UiTexts.scanResultMessage(ScanSummary(imported = 2, notCard = 1, failed = 4)),
         )
+    }
+
+    @Test
+    fun `새 명함이 없어도 명함 아님이나 실패가 있으면 알린다`() {
+        assertEquals("사진 2장을 명함으로 인식하지 못했어요", UiTexts.scanResultMessage(ScanSummary(notCard = 2)))
+        assertEquals("사진 1장을 처리하지 못했어요", UiTexts.scanResultMessage(ScanSummary(failed = 1)))
+        assertEquals(
+            "사진 2장을 명함으로 인식하지 못했어요. 1장은 처리하지 못했어요",
+            UiTexts.scanResultMessage(ScanSummary(notCard = 2, failed = 1)),
+        )
+        assertNull(UiTexts.scanResultMessage(ScanSummary(totalFiles = 9, skipped = 9)))
+        assertTrue(UiTexts.isNothingNew(ScanSummary(skipped = 9)))
+        assertFalse(UiTexts.isNothingNew(ScanSummary(failed = 1)))
+    }
+
+    @Test
+    fun `빈 상태는 갤러리에서 넣는 방법을 안내하고 검색 결과 없음과 구분된다`() {
+        val empty = UiTexts.emptyCardsMessage("명함")
+        assertTrue(empty.startsWith("아직 명함이 없어요."))
+        assertTrue(empty.contains("갤러리 앱에서 명함 사진을 '명함' 폴더(앨범)로 옮기거나 복사하면 자동으로 등록돼요."))
+        assertTrue(UiTexts.emptyCardsMessage("거래처").contains("'거래처' 폴더(앨범)"))
+        assertTrue(UiTexts.emptyCardsMessage(null).contains("'명함' 폴더(앨범)"))
         assertEquals("'김가'에 맞는 명함이 없어요.", UiTexts.noSearchResultMessage(" 김가 "))
     }
 
     @Test
-    fun `개수 표시`() {
+    fun `개수 표시와 정렬 안내`() {
         assertEquals("전체 12장", UiTexts.countLabel(total = 12, shown = 12, query = ""))
         assertEquals("검색 결과 2장 · 전체 12장", UiTexts.countLabel(total = 12, shown = 2, query = "김"))
-    }
-
-    @Test
-    fun `새 명함 등록 문구`() {
-        assertEquals("새 명함 3장을 등록했어요", UiTexts.importedMessage(3))
+        assertTrue(UiTexts.sortHint(SortOrder.NAME).contains("즐겨찾기가 먼저"))
+        assertTrue(UiTexts.sortHint(SortOrder.RECENT).contains("등록한 순서"))
     }
 
     @Test
     fun `마지막 스캔 시각`() {
         assertEquals("아직 스캔하지 않았어요", UiTexts.lastScanText(0L))
         // 2026-01-02 15:04 KST
-        val ts = 1767333840000L
-        assertEquals("2026년 1월 2일 오후 3:04", UiTexts.lastScanText(ts, ZoneId.of("Asia/Seoul")))
+        assertEquals("2026년 1월 2일 오후 3:04", UiTexts.lastScanText(1767333840000L, ZoneId.of("Asia/Seoul")))
     }
+
+    @Test
+    fun `인식하지 못한 사진의 파일 이름과 사유`() {
+        val named = record("content://x/document/primary%3APictures%2F%EB%AA%85%ED%95%A8%2Fa.jpg", displayName = "IMG_0001.jpg")
+        assertEquals("IMG_0001.jpg", UiTexts.fileNameOf(named))
+        // 예전 기록은 displayName이 비어 있어 URI의 마지막 경로를 써요.
+        val legacy = record("content://x/document/primary%3APictures%2F%EB%AA%85%ED%95%A8%2Fcard%201.png")
+        assertEquals("card 1.png", UiTexts.fileNameOf(legacy))
+        assertEquals("명함 아님", UiTexts.unrecognizedReason(ImportStatus.NOT_A_CARD))
+        assertEquals("처리 실패", UiTexts.unrecognizedReason(ImportStatus.FAILED))
+        assertEquals("인식하지 못한 사진 3장", UiTexts.unrecognizedLabel(3))
+    }
+
+    @Test
+    fun `전체 다시 스캔 미리보기는 명함과 연결되지 않은 기록만 센다`() {
+        val records = listOf(
+            record("a", status = ImportStatus.IMPORTED, cardId = 1),
+            record("b", status = ImportStatus.IMPORTED, cardId = null),
+            record("c", status = ImportStatus.NOT_A_CARD),
+            record("d", status = ImportStatus.NOT_A_CARD),
+            record("e", status = ImportStatus.FAILED),
+        )
+        val preview = RescanPreview.from(records)
+        assertEquals(RescanPreview(deleted = 1, notCard = 2, failed = 1), preview)
+        assertEquals(4, preview.total)
+        assertEquals(
+            "처리 기록 4건(지운 명함 1건 · 명함 아님 2건 · 처리 실패 1건)을 다시 처리해요. 지운 명함은 다시 등록될 수 있어요.",
+            UiTexts.rescanConfirmMessage(preview),
+        )
+        assertEquals(
+            "처리 기록 2건(명함 아님 2건)을 다시 처리해요.",
+            UiTexts.rescanConfirmMessage(RescanPreview(deleted = 0, notCard = 2, failed = 0)),
+        )
+        assertEquals("다시 처리할 기록이 없어요. 폴더의 새 사진만 확인해요.", UiTexts.rescanConfirmMessage(RescanPreview(0, 0, 0)))
+    }
+
+    @Test
+    fun `Android 13 이상에서는 복사 스낵바를 띄우지 않는다`() {
+        assertTrue(UiTexts.showsCopySnackbar(32))
+        assertFalse(UiTexts.showsCopySnackbar(33))
+        assertFalse(UiTexts.showsCopySnackbar(37))
+    }
+
+    @Test
+    fun `개인정보 안내는 외부 전송 없음과 백업 제외를 알린다`() {
+        assertTrue(UiTexts.PRIVACY_NOTICE.contains("외부로 보내지 않아요"))
+        assertTrue(UiTexts.PRIVACY_NOTICE.contains("기기 안에서 처리"))
+        assertTrue(UiTexts.BACKUP_NOTICE.contains("옮겨지지 않아요"))
+    }
+
+    private fun record(
+        uri: String,
+        status: ImportStatus = ImportStatus.NOT_A_CARD,
+        cardId: Long? = null,
+        displayName: String = "",
+    ) = ImportRecord(sourceUri = uri, lastModified = 0, size = 0, cardId = cardId, status = status, importedAt = 0, displayName = displayName)
 }
 
 class ScanAnnouncerTest {
 
-    private fun finished(imported: Int, at: Long) =
-        ScanState.Finished(ScanSummary(totalFiles = imported, imported = imported), finishedAt = at)
+    private fun finished(at: Long, imported: Int = 0, notCard: Int = 0, failed: Int = 0) =
+        ScanState.Finished(ScanSummary(imported = imported, notCard = notCard, failed = failed), finishedAt = at)
 
     @Test
-    fun `새로 등록된 명함이 있으면 한 번만 알린다`() {
+    fun `같은 완료 상태는 한 번만 알린다`() {
         val announcer = ScanAnnouncer(createdAt = 1_000L)
         assertNull(announcer.onState(ScanState.Running(1, 2)))
-        assertEquals(2, announcer.onState(finished(2, at = 2_000L)))
-        assertNull(announcer.onState(finished(2, at = 2_000L)))
-        assertEquals(1, announcer.onState(finished(1, at = 3_000L)))
+        assertEquals(2, announcer.onState(finished(at = 2_000L, imported = 2))?.imported)
+        assertNull(announcer.onState(finished(at = 2_000L, imported = 2)))
+        assertEquals(1, announcer.onState(finished(at = 3_000L, imported = 1))?.imported)
     }
 
     @Test
-    fun `등록된 명함이 없으면 알리지 않는다`() {
+    fun `새 명함이 없어도 명함 아님이나 실패가 있으면 알린다`() {
         val announcer = ScanAnnouncer(createdAt = 1_000L)
-        assertNull(announcer.onState(finished(0, at = 2_000L)))
+        assertEquals(3, announcer.onState(finished(at = 2_000L, notCard = 3))?.notCard)
+        assertEquals(1, announcer.onState(finished(at = 3_000L, failed = 1))?.failed)
+        assertNull(announcer.onState(finished(at = 4_000L)))
         assertNull(announcer.onState(ScanState.Idle))
     }
 
     @Test
     fun `화면이 생기기 오래전에 끝난 스캔은 알리지 않는다`() {
         val announcer = ScanAnnouncer(createdAt = 100_000L, staleAfterMillis = 30_000L)
-        assertNull(announcer.onState(finished(5, at = 10_000L)))
-        // 방금 끝난 스캔(온보딩 직후 등)은 알린다
+        assertNull(announcer.onState(finished(at = 10_000L, imported = 5)))
         val fresh = ScanAnnouncer(createdAt = 100_000L, staleAfterMillis = 30_000L)
-        assertEquals(5, fresh.onState(finished(5, at = 95_000L)))
+        assertEquals(5, fresh.onState(finished(at = 95_000L, imported = 5))?.imported)
     }
 }

@@ -17,9 +17,13 @@ import com.jplee.bizcard.domain.SettingsRepository
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.SortOrder
+import com.jplee.bizcard.ui.common.BannerAction
+import com.jplee.bizcard.ui.common.FolderChange
+import com.jplee.bizcard.ui.common.FolderChangeResult
+import com.jplee.bizcard.ui.common.FolderStatus
 import com.jplee.bizcard.ui.common.ScanAnnouncer
 import com.jplee.bizcard.ui.common.UiTexts
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -40,14 +44,20 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 목록 결과. query는 이 결과를 만든 검색어예요 (빈 상태 문구 구분용). */
-data class CardListResult(val query: String, val cards: List<BusinessCard>)
+/** 목록 결과. query/sortOrder는 이 결과를 만든 조건이에요 (빈 상태 문구 구분, 맨 위로 이동 판단). */
+data class CardListResult(val query: String, val sortOrder: SortOrder, val cards: List<BusinessCard>)
 
-/** 폴더 상태: 이름(빈 상태 문구용)과 접근 가능 여부 */
-data class FolderStatus(val folderUri: String?, val name: String?, val accessible: Boolean)
+/** 스낵바 동작 */
+enum class SnackAction(val label: String) {
+    /** 최근순으로 바꾸고 목록 맨 위로 */
+    SHOW_NEWEST("보기"),
+
+    /** 설정의 "인식하지 못한 사진" 확인 */
+    OPEN_SETTINGS("자세히"),
+}
 
 sealed interface CardListEvent {
-    data class Message(val text: String) : CardListEvent
+    data class Message(val text: String, val action: SnackAction? = null) : CardListEvent
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -56,6 +66,8 @@ class CardListViewModel(
     private val settingsRepository: SettingsRepository,
     private val folderManager: FolderManager,
     private val cardScanner: CardScanner,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
     /** 검색창 입력값. 한글 조합 입력이 끊기지 않도록 Compose 상태로 바로 들고 있어요. */
@@ -73,7 +85,7 @@ class CardListViewModel(
     val result: StateFlow<CardListResult?> =
         combine(queryFlow, sortOrderFlow) { q, order -> q to order }
             .flatMapLatest { (q, order) ->
-                cardRepository.observeCards(q, order).map { CardListResult(q, it) }
+                cardRepository.observeCards(q, order).map { CardListResult(q, order, it) }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -96,23 +108,32 @@ class CardListViewModel(
             )
         }
             // 폴더 이름/권한 확인은 ContentResolver 조회일 수 있어 메인 스레드 밖에서 해요.
-            .flowOn(Dispatchers.IO)
+            .flowOn(ioDispatcher)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    /** "보기"를 누른 뒤 최근순 결과가 오면 목록 맨 위로 옮겨요. */
+    private val _scrollToTopRequested = MutableStateFlow(false)
+    val scrollToTopRequested: StateFlow<Boolean> = _scrollToTopRequested.asStateFlow()
+
     private val _events = Channel<CardListEvent>(Channel.BUFFERED)
     val events: Flow<CardListEvent> = _events.receiveAsFlow()
 
-    private val announcer = ScanAnnouncer(createdAt = System.currentTimeMillis())
+    private val announcer = ScanAnnouncer(createdAt = now())
 
     init {
         // 화면이 다른 곳(상세 등)에 가 있어도 완료 알림을 놓치지 않도록 ViewModel 범위에서 관찰해요.
         viewModelScope.launch {
             cardScanner.state.collect { state ->
-                announcer.onState(state)?.let { count ->
-                    _events.send(CardListEvent.Message(UiTexts.importedMessage(count)))
+                announcer.onState(state)?.let { summary ->
+                    val message = UiTexts.scanResultMessage(summary) ?: return@let
+                    val action = when {
+                        summary.imported > 0 -> SnackAction.SHOW_NEWEST
+                        else -> SnackAction.OPEN_SETTINGS
+                    }
+                    _events.send(CardListEvent.Message(message, action))
                 }
             }
         }
@@ -129,48 +150,89 @@ class CardListViewModel(
         viewModelScope.launch { settingsRepository.setSortOrder(order) }
     }
 
+    /** 새 명함 스낵바의 "보기": 검색어를 지우고 최근순으로 바꾼 뒤 맨 위로 */
+    fun showNewest() {
+        onQueryChange("")
+        _scrollToTopRequested.value = true
+        setSortOrder(SortOrder.RECENT)
+    }
+
+    fun onScrolledToTop() {
+        _scrollToTopRequested.value = false
+    }
+
     /** 화면 복귀(ON_RESUME)마다 새 사진을 확인해요. */
     fun onResume() {
         accessCheckTick.value++
         cardScanner.requestScan()
     }
 
-    /** 당겨서 새로고침 */
+    /** 오류 배너 버튼 중 "다시 시도" (폴더 다시 지정은 화면이 선택기를 띄워요) */
+    fun onBannerAction(action: BannerAction) {
+        if (action == BannerAction.RETRY) {
+            accessCheckTick.value++
+            cardScanner.requestScan()
+        }
+    }
+
+    /**
+     * 당겨서 새로고침.
+     * - 인디케이터는 스캔이 끝나거나, 처리할 파일이 있어 진행 배너가 보이기 시작하면 내려요(배너가 이어서 보여줘요).
+     *   스캔 상태가 비정상적으로 남아도 [MAX_INDICATOR_MILLIS]를 넘기지 않아요.
+     * - 이번 새로고침으로 끝난 스캔에 새로 들어온 것이 없으면 "새 명함이 없어요"를 알려요.
+     */
     fun refresh() {
         if (_isRefreshing.value) return
         _isRefreshing.value = true
+        val startedAt = now()
         cardScanner.requestScan()
         viewModelScope.launch {
             try {
-                // 너무 빨리 끝나도 인디케이터가 잠깐은 보이도록 해요.
                 delay(MIN_REFRESH_MILLIS)
-                withTimeoutOrNull(MAX_REFRESH_WAIT_MILLIS) {
-                    cardScanner.state.first { it !is ScanState.Running }
+                withTimeoutOrNull(MAX_INDICATOR_MILLIS) {
+                    cardScanner.state.first { it !is ScanState.Running || it.total > 0 }
                 }
             } finally {
                 _isRefreshing.value = false
             }
         }
+        viewModelScope.launch {
+            val finished = withTimeoutOrNull(MAX_RESULT_WAIT_MILLIS) {
+                cardScanner.state.first {
+                    (it is ScanState.Finished && it.finishedAt >= startedAt) || it is ScanState.Failed
+                }
+            }
+            if (finished is ScanState.Finished && UiTexts.isNothingNew(finished.summary)) {
+                _events.send(CardListEvent.Message(UiTexts.NOTHING_NEW))
+            }
+        }
     }
 
-    fun changeFolder(uri: Uri) {
+    fun changeFolder(uri: Uri) = applyFolder { folderManager.setFolder(uri) }
+
+    /** 성공했을 때만 성공 문구와 스캔. 실패하면 기존 폴더가 그대로라는 문구를 보여줘요. */
+    internal fun applyFolder(setFolder: suspend () -> Unit) {
         viewModelScope.launch {
-            try {
-                folderManager.setFolder(uri)
-                accessCheckTick.value++
-                cardScanner.requestScan()
-                _events.send(CardListEvent.Message("명함 사진 폴더를 다시 지정했어요"))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _events.send(CardListEvent.Message("폴더 권한을 얻지 못했어요. 다른 폴더를 선택해 주세요."))
+            when (val result = FolderChange.run(setFolder)) {
+                FolderChangeResult.Success -> {
+                    accessCheckTick.value++
+                    cardScanner.requestScan()
+                    _events.send(CardListEvent.Message("명함 사진 폴더를 다시 지정했어요"))
+                }
+                is FolderChangeResult.Failure -> {
+                    accessCheckTick.value++
+                    _events.send(
+                        CardListEvent.Message(FolderChange.failureMessage(result.reason, keepsPrevious = true)),
+                    )
+                }
             }
         }
     }
 
     companion object {
-        private const val MIN_REFRESH_MILLIS = 600L
-        private const val MAX_REFRESH_WAIT_MILLIS = 120_000L
+        internal const val MIN_REFRESH_MILLIS = 600L
+        internal const val MAX_INDICATOR_MILLIS = 15_000L
+        internal const val MAX_RESULT_WAIT_MILLIS = 10 * 60_000L
 
         fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
             initializer {

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.di.AppContainer
+import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.common.rememberFolderPicker
 
 @Composable
@@ -129,7 +131,7 @@ fun OnboardingScreen(
                     FeatureRow(
                         icon = Icons.Outlined.PrivacyTip,
                         title = "기기 안에서만 처리",
-                        body = "글자 인식(OCR)은 기기 안에서 처리되고, 명함 정보는 이 기기에만 저장돼요.",
+                        body = "글자 인식(OCR)은 기기 안에서 처리하고, 명함 사진과 정보를 외부로 보내지 않아요.",
                     )
                 }
 
@@ -140,16 +142,16 @@ fun OnboardingScreen(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(Icons.Filled.Folder, contentDescription = null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "사진(Pictures) 안에 '명함' 폴더를 만들고 그 폴더를 선택하세요",
-                            style = MaterialTheme.typography.bodyMedium,
+                        GuideStep(
+                            icon = Icons.Filled.Folder,
+                            text = "사진(Pictures) 안에 '명함' 폴더를 만들고 그 폴더를 선택하세요",
                         )
+                        GuideStep(icon = Icons.Outlined.CreateNewFolder, text = UiTexts.NEW_FOLDER_HINT)
+                        GuideStep(icon = Icons.Filled.PhotoLibrary, text = UiTexts.galleryHint("명함"))
                     }
                 }
 
@@ -175,6 +177,15 @@ fun OnboardingScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GuideStep(icon: ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
