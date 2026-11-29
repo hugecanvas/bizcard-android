@@ -130,7 +130,8 @@ internal object HanjaHangul {
         if (i == 0) return true
         val prev = text[i - 1]
         return when {
-            isHanja(prev) -> prev in ADMIN_UNITS && i >= 2 && isHanja(text[i - 2])
+            // 행정 단위가 지명 끝에 붙은 경우만 경계예요: 江南區|論峴洞은 경계, 道林洞(도림동)의 道는 지명 첫 글자라 경계가 아니에요.
+            isHanja(prev) -> prev in ADMIN_UNITS && i >= 2 && isHanja(text[i - 2]) && !isWordStart(text, i - 1)
             prev in '가'..'힣' -> prev in HANGUL_ADMIN_UNITS && i >= 2 && text[i - 2] in '가'..'힣'
             else -> !prev.isLetterOrDigit()
         }

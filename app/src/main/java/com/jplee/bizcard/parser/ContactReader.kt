@@ -84,12 +84,17 @@ internal class ContactReader {
 
         var found = false
         val fixed = fixDomainComma(text)
+        val normalLocal = emailPattern.find(fixed)?.groupValues?.get(1)?.substringBefore('@')?.trim()
+        val spaced = spacedEmail(fixed, normalLocal)
+        if (spaced != null) {
+            emails += spaced
+            return true
+        }
         val withoutEmail = emailPattern.replace(fixed) {
             found = true
             emails += it.groupValues[1].filterNot(Char::isWhitespace).lowercase()
             " "
         }
-        if (!found && readSpacedEmail(fixed)) return true
         if (!found && readAtAsC(fixed)) return true
 
         val withoutSite = sitePattern.replace(withoutEmail) {
@@ -151,18 +156,20 @@ internal class ContactReader {
     }
 
     /**
-     * 자간이 넓어 공백이 낀 메일("ta e o @exa mple.co m"): 한글이 없고 '@'가 하나인 줄만 공백을 빼고 다시 봐요.
-     * 글자가 잘게 갈린 줄(두 글자 이하 조각이 둘 이상)만 보므로 "Tel 02-… demo@ example"처럼 다른 내용이 붙은 줄은 건드리지 않아요.
+     * 자간이 넓어 공백이 낀 메일("ta e o @exa mple.co m" → taeo@example.com): 한글이 없고 '@'가 하나인 줄만 공백을 빼고 다시 봐요.
+     * 보통 방법으로 못 읽었거나 '@' 앞이 두 글자 이하 조각만 잡혔을 때("ta e o @example.com"의 o@…)만 써요.
+     * 글자가 잘게 갈린 줄(두 글자 이하 조각이 둘 이상, '@' 앞 조각이 모두 네 글자 이하)만 보므로
+     * "M. 010-0000-1234 E. a@example.com"처럼 다른 내용이 붙은 줄은 건드리지 않아요.
      */
-    private fun readSpacedEmail(text: String): Boolean {
-        if (text.count { it == '@' } != 1 || Dict.containsHangul(text)) return false
+    private fun spacedEmail(text: String, normalLocal: String?): String? {
+        if (normalLocal != null && normalLocal.length > 2) return null
+        if (text.count { it == '@' } != 1 || Dict.containsHangul(text)) return null
         val body = text.trim().replaceFirst(emailLabel, "")
         val chunks = body.split(' ').filter(String::isNotEmpty)
-        if (chunks.size < 3 || chunks.count { it.length <= 2 } < 2) return false
-        val compact = body.filterNot(Char::isWhitespace)
-        val m = emailPattern.matchEntire(compact) ?: return false
-        emails += m.groupValues[1].lowercase()
-        return true
+        if (chunks.size < 3 || chunks.count { it.length <= 2 } < 2) return null
+        if (body.substringBefore('@').split(' ').any { it.length > 4 }) return null
+        val m = emailPattern.matchEntire(body.filterNot(Char::isWhitespace)) ?: return null
+        return m.groupValues[1].lowercase()
     }
 
     private fun readAtAsC(text: String): Boolean {
