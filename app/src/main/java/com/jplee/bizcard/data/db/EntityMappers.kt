@@ -57,6 +57,7 @@ internal fun ImportRecord.toEntity(): ImportEntity = ImportEntity(
     cardId = cardId,
     status = status.name,
     importedAt = importedAt,
+    displayName = displayName,
 )
 
 internal fun ImportEntity.toDomain(): ImportRecord = ImportRecord(
@@ -67,6 +68,7 @@ internal fun ImportEntity.toDomain(): ImportRecord = ImportRecord(
     // 알 수 없는 값이면 FAILED로 보고 다음 강제 스캔 때 다시 시도하게 해요.
     status = ImportStatus.entries.firstOrNull { it.name == status } ?: ImportStatus.FAILED,
     importedAt = importedAt,
+    displayName = displayName,
 )
 
 /** 새 명함 저장 전 정리: id는 항상 새로 발급, 0인 시각은 now로 채워요. */

@@ -1,9 +1,12 @@
 package com.jplee.bizcard.scan
 
+import com.jplee.bizcard.domain.PhoneNumbers
+import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ScanFailure
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -20,7 +23,7 @@ internal object ScanRules {
     /** 지정 폴더(깊이 0) 아래로 몇 단계의 하위 폴더까지 내려갈지 */
     const val MAX_FOLDER_DEPTH = 3
 
-    /** OCR용 디코드: 긴 변 최대 픽셀 */
+    /** OCR용 디코드: 긴 변 최대 픽셀 (등록·다시 인식 모두 원본은 이 해상도로 읽어요) */
     const val OCR_MAX_LONG_SIDE = 2048
 
     /** 앱 내부 사본: 긴 변 최대 픽셀 */
@@ -28,6 +31,15 @@ internal object ScanRules {
 
     /** 한 번에 디코드할 최대 픽셀 수 (ARGB_8888 기준 약 16MB) */
     const val MAX_DECODE_PIXELS: Long = 2048L * 2048L
+
+    /** 일반 스캔에서 FAILED 파일을 다시 시도하기까지 기다리는 시간 (파일이 바뀌면 바로 다시 시도) */
+    const val FAILED_RETRY_INTERVAL_MS: Long = 60L * 60L * 1000L
+
+    /** 사본 폴더 정리 때 이보다 최근에 바뀐 파일은 쓰는 중일 수 있어 건드리지 않아요. */
+    const val ORPHAN_MIN_AGE_MS: Long = 10L * 60L * 1000L
+
+    /** 사본을 쓰는 중에 쓰는 임시 파일 확장자 */
+    const val TEMP_SUFFIX = ".tmp"
 
     val IMAGE_MIME_TYPES: Set<String> = setOf(
         "image/jpeg",
@@ -57,16 +69,32 @@ internal object ScanRules {
 
     /**
      * 처리 기록을 보고 이 파일을 처리할지 정해요.
-     * - 일반 스캔: 기록이 없거나 FAILED 이면 처리
-     * - 강제 스캔: 위 조건 + 기록은 있지만 연결된 명함이 없으면(cardId 없음/명함 삭제됨) 처리
+     * - 기록 없음: 처리
+     * - FAILED: 강제 스캔이면 항상, 일반 스캔이면 파일이 바뀌었거나(lastModified/size)
+     *   마지막 시도 후 [FAILED_RETRY_INTERVAL_MS]가 지났을 때만 처리
+     * - 그 밖(IMPORTED, NOT_A_CARD): 일반 스캔은 건너뜀. 강제 스캔은 연결된 명함이 없으면 처리
      */
-    fun decide(record: ImportRecord?, force: Boolean): Decision = when {
+    fun decide(
+        record: ImportRecord?,
+        force: Boolean,
+        lastModified: Long,
+        size: Long,
+        now: Long,
+    ): Decision = when {
         record == null -> Decision.PROCESS
-        record.status == ImportStatus.FAILED -> Decision.PROCESS
+        record.status == ImportStatus.FAILED ->
+            if (force || isChanged(record, lastModified, size) || now - record.importedAt >= FAILED_RETRY_INTERVAL_MS) {
+                Decision.PROCESS
+            } else {
+                Decision.SKIP
+            }
         !force -> Decision.SKIP
         record.cardId == null -> Decision.PROCESS
         else -> Decision.PROCESS_IF_CARD_MISSING
     }
+
+    private fun isChanged(record: ImportRecord, lastModified: Long, size: Long): Boolean =
+        record.lastModified != lastModified || record.size != size
 
     /**
      * "명함 아님" 판정: OCR 글자가 [MIN_CARD_TEXT_LENGTH]자 미만이거나,
@@ -77,6 +105,74 @@ internal object ScanRules {
         if (meaningful < MIN_CARD_TEXT_LENGTH) return true
         return listOf(fields.name, fields.company, fields.mobile, fields.phone, fields.fax, fields.email)
             .all { it.isBlank() }
+    }
+
+    /** 파서 결과를 저장 형식으로 다듬어요: 앞뒤 공백 제거, 전화번호는 PhoneNumbers.format() */
+    fun normalized(fields: ParsedCardFields): ParsedCardFields = ParsedCardFields(
+        name = fields.name.trim(),
+        company = fields.company.trim(),
+        department = fields.department.trim(),
+        jobTitle = fields.jobTitle.trim(),
+        mobile = formatPhone(fields.mobile),
+        phone = formatPhone(fields.phone),
+        fax = formatPhone(fields.fax),
+        email = fields.email.trim(),
+        website = fields.website.trim(),
+        address = fields.address.trim(),
+    )
+
+    private fun formatPhone(value: String): String = if (value.isBlank()) "" else PhoneNumbers.format(value)
+
+    /**
+     * 다시 인식 결과 병합: OCR이 값을 찾은 필드만 바꾸고, 빈 필드는 기존 명함 값을 그대로 둬요.
+     * (사용자가 손으로 넣은 값이 OCR이 못 찾았다는 이유로 지워지지 않게 해요.)
+     */
+    fun mergeOcrFields(existing: BusinessCard, ocr: ParsedCardFields): ParsedCardFields {
+        val found = normalized(ocr)
+        fun pick(ocrValue: String, current: String) = ocrValue.ifBlank { current }
+        return ParsedCardFields(
+            name = pick(found.name, existing.name),
+            company = pick(found.company, existing.company),
+            department = pick(found.department, existing.department),
+            jobTitle = pick(found.jobTitle, existing.jobTitle),
+            mobile = pick(found.mobile, existing.mobile),
+            phone = pick(found.phone, existing.phone),
+            fax = pick(found.fax, existing.fax),
+            email = pick(found.email, existing.email),
+            website = pick(found.website, existing.website),
+            address = pick(found.address, existing.address),
+        )
+    }
+
+    /** 사본 폴더 안의 파일 하나 (정리 대상 판단용) */
+    data class StoredFile(val name: String, val lastModified: Long)
+
+    /**
+     * 어떤 명함도 참조하지 않는 사본 파일을 골라요.
+     * 최근 [ORPHAN_MIN_AGE_MS] 안에 바뀐 파일(쓰는 중이거나 막 써서 아직 등록 전)은 건드리지 않아요.
+     * 오래된 임시 파일(.tmp)은 중간에 앱이 종료돼 남은 것이라 지워요.
+     * @param referencedNames 명함들이 참조하는 사본 파일 이름
+     */
+    fun selectOrphanFiles(
+        files: List<StoredFile>,
+        referencedNames: Set<String>,
+        now: Long,
+        minAgeMs: Long = ORPHAN_MIN_AGE_MS,
+    ): List<String> = files
+        .filter { now - it.lastModified >= minAgeMs }
+        .filter { it.name.endsWith(TEMP_SUFFIX) || it.name !in referencedNames }
+        .map { it.name }
+
+    enum class WorkerDecision { SUCCESS, RETRY, FAILURE }
+
+    /**
+     * 주기 스캔 워커 결과: 폴더 권한 문제는 사용자 조치가 필요해서 백오프 재시도 없이 failure
+     * (주기 작업은 failure여도 다음 주기에 다시 실행돼요), 일시적인 읽기 오류·예상 못 한 오류는 retry.
+     */
+    fun workerDecision(failure: ScanFailure?): WorkerDecision = when (failure) {
+        null -> WorkerDecision.SUCCESS
+        ScanFailure.FOLDER_ACCESS -> WorkerDecision.FAILURE
+        ScanFailure.FOLDER_READ, ScanFailure.UNEXPECTED -> WorkerDecision.RETRY
     }
 
     /** 숨김/임시 파일(.pending-, .trashed-, .thumbnails 등)인지 */

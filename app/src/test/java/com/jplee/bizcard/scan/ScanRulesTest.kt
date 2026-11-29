@@ -1,9 +1,11 @@
 package com.jplee.bizcard.scan
 
+import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ScanFailure
 import com.jplee.bizcard.scan.ScanRules.Decision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,26 +25,123 @@ class ScanRulesTest {
 
     // ---------- 처리 여부 결정 표 ----------
 
-    private data class Row(val label: String, val record: ImportRecord?, val force: Boolean, val expected: Decision)
+    private data class Row(
+        val label: String,
+        val record: ImportRecord?,
+        val force: Boolean,
+        val expected: Decision,
+        val lastModified: Long = 1_000L,
+        val size: Long = 2_000L,
+        val now: Long = 3_000L + 60_000L, // 마지막 시도 1분 뒤
+    )
+
+    private val hour = ScanRules.FAILED_RETRY_INTERVAL_MS
 
     @Test
     fun `처리 여부 결정 표`() {
+        val failed = record(ImportStatus.FAILED, null)
         val table = listOf(
             Row("기록 없음 / 일반", null, false, Decision.PROCESS),
             Row("기록 없음 / 강제", null, true, Decision.PROCESS),
-            Row("FAILED / 일반", record(ImportStatus.FAILED, null), false, Decision.PROCESS),
-            Row("FAILED / 강제", record(ImportStatus.FAILED, null), true, Decision.PROCESS),
-            Row("FAILED(cardId 있음) / 일반", record(ImportStatus.FAILED, 7), false, Decision.PROCESS),
+            Row("FAILED, 그대로, 1분 뒤 / 일반", failed, false, Decision.SKIP),
+            Row("FAILED, 그대로, 1분 뒤 / 강제", failed, true, Decision.PROCESS),
+            Row("FAILED, 수정 시각 바뀜 / 일반", failed, false, Decision.PROCESS, lastModified = 1_001L),
+            Row("FAILED, 크기 바뀜 / 일반", failed, false, Decision.PROCESS, size = 2_001L),
+            Row("FAILED, 1시간 직전 / 일반", failed, false, Decision.SKIP, now = 3_000L + hour - 1),
+            Row("FAILED, 정확히 1시간 / 일반", failed, false, Decision.PROCESS, now = 3_000L + hour),
+            Row("FAILED(cardId 있음), 그대로 / 일반", record(ImportStatus.FAILED, 7), false, Decision.SKIP),
             Row("IMPORTED / 일반", record(ImportStatus.IMPORTED, 7), false, Decision.SKIP),
+            Row("IMPORTED, 파일 바뀜 / 일반", record(ImportStatus.IMPORTED, 7), false, Decision.SKIP, size = 9L),
             Row("IMPORTED / 강제", record(ImportStatus.IMPORTED, 7), true, Decision.PROCESS_IF_CARD_MISSING),
-            Row("IMPORTED(cardId 없음) / 일반", record(ImportStatus.IMPORTED, null), false, Decision.SKIP),
-            Row("IMPORTED(cardId 없음) / 강제", record(ImportStatus.IMPORTED, null), true, Decision.PROCESS),
+            Row("IMPORTED(cardId 없음 = 지운 명함) / 일반", record(ImportStatus.IMPORTED, null), false, Decision.SKIP),
+            Row("IMPORTED(cardId 없음 = 지운 명함) / 강제", record(ImportStatus.IMPORTED, null), true, Decision.PROCESS),
             Row("NOT_A_CARD / 일반", record(ImportStatus.NOT_A_CARD, null), false, Decision.SKIP),
+            Row("NOT_A_CARD, 1시간 뒤 / 일반", record(ImportStatus.NOT_A_CARD, null), false, Decision.SKIP, now = 3_000L + hour * 5),
             Row("NOT_A_CARD / 강제", record(ImportStatus.NOT_A_CARD, null), true, Decision.PROCESS),
         )
         table.forEach { row ->
-            assertEquals(row.label, row.expected, ScanRules.decide(row.record, row.force))
+            assertEquals(
+                row.label,
+                row.expected,
+                ScanRules.decide(row.record, row.force, row.lastModified, row.size, row.now),
+            )
         }
+    }
+
+    // ---------- 다시 인식 필드 병합 ----------
+
+    @Test
+    fun `다시 인식은 OCR이 찾은 필드만 바꾸고 빈 필드는 기존 값을 유지해요`() {
+        val existing = BusinessCard(
+            name = "김가상",
+            company = "(주)샘플테크",
+            department = "손으로 넣은 부서",
+            jobTitle = "팀장",
+            mobile = "010-0000-1234",
+            email = "old@example.com",
+            website = "www.example.com",
+            memo = "메모는 병합 대상이 아님",
+        )
+        val ocr = ParsedCardFields(
+            name = " 김가상 ",
+            company = "",
+            mobile = "010 0000 5678",
+            email = "new@example.com",
+            address = "서울특별시 중구 예시로 1",
+        )
+
+        val merged = ScanRules.mergeOcrFields(existing, ocr)
+
+        assertEquals("김가상", merged.name)
+        assertEquals("(주)샘플테크", merged.company) // OCR이 못 찾음 → 기존 값
+        assertEquals("손으로 넣은 부서", merged.department)
+        assertEquals("팀장", merged.jobTitle)
+        assertEquals("010-0000-5678", merged.mobile) // OCR 값 + 형식 맞춤
+        assertEquals("", merged.phone)
+        assertEquals("new@example.com", merged.email)
+        assertEquals("www.example.com", merged.website)
+        assertEquals("서울특별시 중구 예시로 1", merged.address)
+    }
+
+    @Test
+    fun `저장 형식 정리는 공백을 빼고 전화번호 형식을 맞춰요`() {
+        val normalized = ScanRules.normalized(
+            ParsedCardFields(name = " 김가상\n", mobile = "+82 10-0000-1234", phone = "0200001234", fax = " "),
+        )
+        assertEquals("김가상", normalized.name)
+        assertEquals("010-0000-1234", normalized.mobile)
+        assertEquals("02-0000-1234", normalized.phone)
+        assertEquals("", normalized.fax)
+    }
+
+    // ---------- 사본 폴더 정리 ----------
+
+    @Test
+    fun `참조되지 않은 오래된 사본과 남은 임시 파일만 골라요`() {
+        val now = 100L * 60_000L
+        val old = now - ScanRules.ORPHAN_MIN_AGE_MS
+        val recent = now - ScanRules.ORPHAN_MIN_AGE_MS + 1
+        val files = listOf(
+            ScanRules.StoredFile("kept.jpg", old),
+            ScanRules.StoredFile("orphan.jpg", old),
+            ScanRules.StoredFile("just-written.jpg", recent),
+            ScanRules.StoredFile("crashed.jpg.tmp", old),
+            ScanRules.StoredFile("writing.jpg.tmp", recent),
+        )
+
+        val orphans = ScanRules.selectOrphanFiles(files, referencedNames = setOf("kept.jpg"), now = now)
+
+        assertEquals(listOf("orphan.jpg", "crashed.jpg.tmp"), orphans)
+    }
+
+    // ---------- 주기 워커 결과 ----------
+
+    @Test
+    fun `주기 워커는 폴더 권한 문제면 failure 일시 오류면 retry 그 밖은 success예요`() {
+        assertEquals(ScanRules.WorkerDecision.SUCCESS, ScanRules.workerDecision(null))
+        assertEquals(ScanRules.WorkerDecision.FAILURE, ScanRules.workerDecision(ScanFailure.FOLDER_ACCESS))
+        assertEquals(ScanRules.WorkerDecision.RETRY, ScanRules.workerDecision(ScanFailure.FOLDER_READ))
+        assertEquals(ScanRules.WorkerDecision.RETRY, ScanRules.workerDecision(ScanFailure.UNEXPECTED))
     }
 
     // ---------- 명함 아님 판정 ----------

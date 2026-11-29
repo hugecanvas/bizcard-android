@@ -28,7 +28,7 @@ internal class CardImageStore(context: Context) : CardImages {
             throw IOException("사본 폴더를 만들지 못했어요: $dir")
         }
         val target = File(dir, "${UUID.randomUUID()}.jpg")
-        val temp = File(dir, "${target.name}.tmp")
+        val temp = File(dir, "${target.name}${ScanRules.TEMP_SUFFIX}")
         try {
             FileOutputStream(temp).use { out ->
                 if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) {
@@ -50,14 +50,34 @@ internal class CardImageStore(context: Context) : CardImages {
     /** 앱 내부 cards 폴더 안의 파일만 지워요. */
     override fun delete(path: String) {
         val file = File(path)
-        val inCardsDir = runCatching { file.canonicalFile.parentFile == cardsDir.canonicalFile }.getOrDefault(false)
-        if (inCardsDir) file.delete()
+        if (isInCardsDir(file)) file.delete()
     }
 
     override fun fileUriOf(path: String): String? {
         val file = File(path)
         return if (file.isFile) Uri.fromFile(file).toString() else null
     }
+
+    /**
+     * cards 폴더에서 어떤 명함도 참조하지 않는 파일을 지워요.
+     * 최근 10분 안에 바뀐 파일(쓰는 중이거나 막 써서 아직 등록 전)은 남겨요([ScanRules.selectOrphanFiles]).
+     */
+    override suspend fun deleteOrphans(referencedPaths: Set<String>): Int = withContext(Dispatchers.IO) {
+        val dir = cardsDir
+        val files = dir.listFiles()?.filter { it.isFile } ?: return@withContext 0
+        val referencedNames = referencedPaths.mapNotNull { path ->
+            File(path).takeIf { isInCardsDir(it) }?.name
+        }.toSet()
+        val orphanNames = ScanRules.selectOrphanFiles(
+            files = files.map { ScanRules.StoredFile(it.name, it.lastModified()) },
+            referencedNames = referencedNames,
+            now = System.currentTimeMillis(),
+        ).toSet()
+        files.count { it.name in orphanNames && it.delete() }
+    }
+
+    private fun isInCardsDir(file: File): Boolean =
+        runCatching { file.canonicalFile.parentFile == cardsDir.canonicalFile }.getOrDefault(false)
 
     private companion object {
         const val CARDS_DIR = "cards"

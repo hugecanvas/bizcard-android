@@ -19,6 +19,7 @@ internal class DocumentTreeLister(context: Context) {
     /** @return 오래된 파일부터 (먼저 찍은 명함이 먼저 등록되도록) */
     fun listImages(treeUri: Uri): List<ScanCandidate> {
         val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        if (treeUri.authority.isNullOrBlank()) throw IOException("폴더 주소에 authority가 없어요: $treeUri")
         val found = mutableListOf<ScanCandidate>()
         collect(treeUri, rootId, depth = 0, out = found, visited = HashSet())
         return found.sortedWith(compareBy<ScanCandidate>({ it.lastModified }, { it.name }))
@@ -57,6 +58,7 @@ internal class DocumentTreeLister(context: Context) {
                 } else if (ScanRules.isImageCandidate(name, mime)) {
                     out += ScanCandidate(
                         uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId).toString(),
+                        key = DocumentKeys.documentKey(treeUri.authority.orEmpty(), documentId),
                         name = name,
                         mimeType = mime.orEmpty(),
                         lastModified = c.longOrZero(modifiedIndex),
