@@ -15,7 +15,6 @@ import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.jplee.bizcard.domain.OcrEngine
-import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.OcrResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -24,21 +23,18 @@ import java.util.concurrent.Executor
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.roundToInt
 
 /**
  * ML Kit 온디바이스 인식(번들 모델)으로 이미지를 읽어요.
  * - 이미지는 직접 디코드해요: 긴 변 최대 2048px로 축소, EXIF 회전 보정 → InputImage.fromBitmap(bitmap, 0)
- * - 같은 비트맵을 한국어 인식기(기준)와 중국어 인식기로 읽고, 중국어가 읽은 한자만 한국어 결과에 끼워 넣어요
- *   ([HanjaMerge], v1.1). 한국어 모델은 한자를 읽지 못해서예요. 한자→한글 변환은 파서가 해요.
- * - 중국어 인식기가 실패하면(초기화 실패 포함) 한국어 결과만으로 계속해요(FAILED로 만들지 않아요).
- * - 장마다 두 인식기의 처리 시간과 합치기 집계(글자 내용 없음)를 BizCardScan 태그로 로그에 남겨요.
+ * - [recognize](OcrEngine 계약)는 한국어 인식기로 한 번만 읽어요(1.0.0과 같아요).
+ * - 스캔은 [staged]로 두 단계로 읽어요(v1.1): 한국어로 읽은 비트맵을 들고 있다가, 파서가 원하면 같은 비트맵을
+ *   중국어 인식기로 읽어 줄마다 후보를 붙여요([AlternativeReadings]). 한국어 줄 글자는 바꾸지 않아요. 흐름은 [TwoStageReader].
+ * - 중국어 인식기는 처음 필요할 때 만들고 재사용해요. 만들지 못하면 이번 실행에서는 다시 시도하지 않아요.
  * - 줄 좌표는 회전 보정된 원본 이미지 픽셀 기준으로 되돌려 담아요 (OcrResult.imageWidth/Height와 같은 좌표계).
  * - content:// 와 file:// URI 모두 지원해요.
- *
- * @param mergeHanja false면 한국어 인식기만 써요(기기 테스트에서 합치기 전후를 비교할 때).
  */
-class MlKitOcrEngine(context: Context, private val mergeHanja: Boolean = true) : OcrEngine {
+class MlKitOcrEngine(context: Context) : OcrEngine {
 
     private val appContext = context.applicationContext
 
@@ -56,10 +52,24 @@ class MlKitOcrEngine(context: Context, private val mergeHanja: Boolean = true) :
     @Volatile
     private var chineseUnavailable = false
 
-    override suspend fun recognize(imageUri: Uri): OcrResult = withContext(Dispatchers.IO) {
+    /** 두 단계 읽기(scan 내부용) */
+    internal val staged: StagedOcr = object : StagedOcr {
+        override suspend fun readKorean(imageUri: String): KoreanPass = readKoreanPass(Uri.parse(imageUri))
+    }
+
+    override suspend fun recognize(imageUri: Uri): OcrResult {
+        val pass = readKoreanPass(imageUri)
+        try {
+            return pass.result
+        } finally {
+            pass.close()
+        }
+    }
+
+    private suspend fun readKoreanPass(imageUri: Uri): KoreanPass = withContext(Dispatchers.IO) {
         val decoded = BitmapLoader.decode(appContext, imageUri, ScanRules.OCR_MAX_LONG_SIDE)
         val bitmap = decoded.bitmap
-        val koreanStarted = SystemClock.elapsedRealtime()
+        val started = SystemClock.elapsedRealtime()
         val korean = try {
             recognizer.process(InputImage.fromBitmap(bitmap, 0)).await()
         } catch (e: CancellationException) {
@@ -69,49 +79,53 @@ class MlKitOcrEngine(context: Context, private val mergeHanja: Boolean = true) :
             bitmap.recycle()
             throw e
         }
-        val koreanMs = SystemClock.elapsedRealtime() - koreanStarted
-
-        val chinese = if (mergeHanja) recognizeChinese(bitmap) else ChinesePass(text = null, elapsedMs = 0, note = "끔")
-        val bitmapWidth = bitmap.width
-        val bitmapHeight = bitmap.height
-        // 취소면 위에서 던져서 여기 오지 않아요(그때는 recycle 하지 않아요).
-        bitmap.recycle()
-
-        val mergeStarted = SystemClock.elapsedRealtime()
-        val koreanLines = koreanTextLines(korean)
-        val merged = if (chinese.text == null) {
-            HanjaMerge.Result(koreanLines.map { MergedLine(it.text, it.box) }, HanjaMerge.Stats())
-        } else {
-            mergeSafely(koreanLines, chinese.text)
+        val elapsedMs = SystemClock.elapsedRealtime() - started
+        try {
+            val frame = OcrFrame(bitmap.width, bitmap.height, decoded.orientedWidth, decoded.orientedHeight)
+            val lines = koreanTextLines(korean)
+            MlKitKoreanPass(bitmap, frame, lines, OcrResults.build(lines, frame), elapsedMs)
+        } catch (e: Throwable) {
+            bitmap.recycle()
+            throw e
         }
-        val result = toOcrResult(
-            lines = merged.lines,
-            bitmapWidth = bitmapWidth,
-            bitmapHeight = bitmapHeight,
-            imageWidth = decoded.orientedWidth,
-            imageHeight = decoded.orientedHeight,
-        )
-        val mergeMs = SystemClock.elapsedRealtime() - mergeStarted
-        Log.i(
-            TAG,
-            "OCR 처리 시간: 한국어 ${koreanMs}ms, 중국어 ${chinese.elapsedMs}ms(${chinese.note}), 합치기 ${mergeMs}ms, " +
-                "줄 ${result.lines.size}개 / ${merged.stats.summary()}",
-        )
-        result
     }
 
-    /** 한국어 결과로 이어 가요. 중국어 쪽 문제는 로그만 남기고 null 결과로 돌려줘요(취소만 던져요). */
-    private suspend fun recognizeChinese(bitmap: Bitmap): ChinesePass {
-        val client = chineseClient() ?: return ChinesePass(text = null, elapsedMs = 0, note = "인식기 없음")
-        val started = SystemClock.elapsedRealtime()
-        return try {
-            val text = client.process(InputImage.fromBitmap(bitmap, 0)).await()
-            ChinesePass(text = text, elapsedMs = SystemClock.elapsedRealtime() - started, note = "성공")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Log.w(TAG, "중국어 인식 실패, 한국어 결과만 써요", e)
-            ChinesePass(text = null, elapsedMs = SystemClock.elapsedRealtime() - started, note = "실패")
+    /** 한국어로 읽은 비트맵. 2단계(중국어)를 위해 [close]까지 들고 있어요. */
+    private inner class MlKitKoreanPass(
+        private val bitmap: Bitmap,
+        private val frame: OcrFrame,
+        private val lines: List<OcrTextLine>,
+        override val result: OcrResult,
+        override val elapsedMs: Long,
+    ) : KoreanPass {
+
+        private val lock = Any()
+        private var closed = false
+
+        /** 취소돼 ML Kit이 아직 비트맵을 읽고 있을 수 있어요(그때는 recycle 하지 않고 GC에 맡겨요). */
+        private var abandoned = false
+
+        override suspend fun readAlternatives(): AlternativePass = withContext(Dispatchers.IO) {
+            val client = chineseClient() ?: throw IllegalStateException("중국어 인식기를 쓸 수 없어요")
+            synchronized(lock) { check(!closed) { "이미 닫은 이미지예요" } }
+            val started = SystemClock.elapsedRealtime()
+            val chinese = try {
+                client.process(InputImage.fromBitmap(bitmap, 0)).await()
+            } catch (e: CancellationException) {
+                synchronized(lock) { abandoned = true }
+                throw e
+            }
+            val chineseMs = SystemClock.elapsedRealtime() - started
+            val attachment = AlternativeReadings.attach(lines, toTextLines(chinese))
+            AlternativePass(OcrResults.build(lines, frame, attachment), chineseMs, attachment.stats)
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                if (closed) return
+                closed = true
+                if (!abandoned) bitmap.recycle()
+            }
         }
     }
 
@@ -134,7 +148,7 @@ class MlKitOcrEngine(context: Context, private val mergeHanja: Boolean = true) :
 
     /**
      * 한국어 결과를 순수 모델로 바꿔요. 글자 단위 값(Element·Symbol)을 읽다 예상 못 한 오류가 나면
-     * 줄 글자·상자만 담아요(그 줄은 합치기에서 건드리지 않고, 결과는 예전과 같아요).
+     * 줄 글자·상자만 담아요(그 줄에는 섞은 읽기를 만들지 않고, 줄 글자는 예전과 같아요).
      */
     private fun koreanTextLines(text: Text): List<OcrTextLine> = try {
         toTextLines(text)
@@ -145,53 +159,6 @@ class MlKitOcrEngine(context: Context, private val mergeHanja: Boolean = true) :
             if (value.isEmpty()) null else OcrTextLine(value, boxOf(line.boundingBox, line.cornerPoints), emptyList())
         }
     }
-
-    /** 합치기 규칙에서 예상 못 한 오류가 나도 한국어 결과로 계속해요. */
-    private fun mergeSafely(koreanLines: List<OcrTextLine>, chinese: Text): HanjaMerge.Result = try {
-        HanjaMerge.merge(koreanLines, toTextLines(chinese))
-    } catch (e: Throwable) {
-        Log.w(TAG, "한자 합치기 실패, 한국어 결과만 써요", e)
-        HanjaMerge.Result(koreanLines.map { MergedLine(it.text, it.box) }, HanjaMerge.Stats())
-    }
-
-    private class ChinesePass(val text: Text?, val elapsedMs: Long, val note: String)
-
-    private fun toOcrResult(
-        lines: List<MergedLine>,
-        bitmapWidth: Int,
-        bitmapHeight: Int,
-        imageWidth: Int,
-        imageHeight: Int,
-    ): OcrResult {
-        val scaleX = if (bitmapWidth > 0) imageWidth.toFloat() / bitmapWidth else 1f
-        val scaleY = if (bitmapHeight > 0) imageHeight.toFloat() / bitmapHeight else 1f
-        val ocrLines = lines.mapNotNull { line ->
-            val value = line.text.trim()
-            if (value.isEmpty()) return@mapNotNull null
-            val box = line.box
-            if (box == null) {
-                OcrLine(text = value)
-            } else {
-                OcrLine(
-                    text = value,
-                    left = scaled(box.left, scaleX, imageWidth),
-                    top = scaled(box.top, scaleY, imageHeight),
-                    right = scaled(box.right, scaleX, imageWidth),
-                    bottom = scaled(box.bottom, scaleY, imageHeight),
-                )
-            }
-        }
-        val ordered = ScanRules.sortReadingOrder(ocrLines)
-        return OcrResult(
-            text = ordered.joinToString("\n") { it.text },
-            lines = ordered,
-            imageWidth = imageWidth,
-            imageHeight = imageHeight,
-        )
-    }
-
-    private fun scaled(value: Int, scale: Float, limit: Int): Int =
-        (value * scale).roundToInt().coerceIn(0, limit.coerceAtLeast(0))
 
     private companion object {
         const val TAG = "BizCardScan"

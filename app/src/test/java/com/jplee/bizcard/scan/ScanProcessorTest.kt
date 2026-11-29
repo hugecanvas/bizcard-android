@@ -31,7 +31,7 @@ class ScanProcessorTest {
         cardRepository = repository,
         cardParser = parser,
         images = images,
-        recognize = { uri -> ocr.recognize(uri) },
+        ocr = ocr,
         resolveOriginal = { key -> originals[key] },
         now = { clock },
         log = { message, _ -> logs += message },
@@ -271,7 +271,7 @@ class ScanProcessorTest {
                 cardRepository = local,
                 cardParser = ThrowingParser(makeError),
                 images = images,
-                recognize = { uri -> ocr.recognize(uri) },
+                ocr = ocr,
                 now = { clock },
             )
 
@@ -426,7 +426,7 @@ class ScanProcessorTest {
             },
             cardParser = SimpleParser,
             images = images,
-            recognize = { uri -> ocr.recognize(uri) },
+            ocr = ocr,
         )
 
         val plan = failing.plan(listOf(a), force = false)
@@ -632,6 +632,134 @@ class ScanProcessorTest {
         val missingFile = repository.insertCard(BusinessCard(name = "김가상", imagePath = "/data/cards/gone.jpg"))
         assertFalse(processor.reprocess(missingFile))
         assertTrue(ocr.calls.isEmpty())
+    }
+
+    // ---------- 2단계(한자 주소 후보, v1.1) ----------
+
+    /** CARD_TEXT 줄에 주소 후보를 붙이고, 한국어가 빠뜨린 자리에 새 줄을 더한 2단계 결과 */
+    private val withAlternatives = OcrResult(
+        text = CARD_TEXT,
+        lines = CARD_TEXT.lines().map { com.jplee.bizcard.domain.model.OcrLine(it) } +
+            com.jplee.bizcard.domain.model.OcrLine("", alternatives = listOf("서울特別市 江南區 論峴洞 45")),
+    )
+
+    private fun processorWith(parser: CardParser, alternativesEnabled: Boolean = true) = ScanProcessor(
+        cardRepository = repository,
+        cardParser = parser,
+        images = images,
+        ocr = ocr,
+        resolveOriginal = { key -> originals[key] },
+        now = { clock },
+        log = { message, _ -> logs += message },
+        info = { message -> logs += message },
+        alternativesEnabled = alternativesEnabled,
+    )
+
+    @Test
+    fun `등록 스캔 - 파서가 원하면 2단계 후보로 다시 파싱한 값을 저장하고 원문은 한국어 결과예요`() = runTest {
+        val a = candidate("primary:Pictures/명함/hanja.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+        ocr.alternatives[a.uri] = withAlternatives
+        val parser = AlternativeAwareParser(wants = true)
+
+        assertEquals(Outcome.IMPORTED, processorWith(parser).processFile(a))
+
+        val card = repository.cards.values.single()
+        assertEquals("서울特別市 江南區 論峴洞 45", card.address) // 가짜 파서가 후보를 그대로 써요(한글 변환은 파서 몫).
+        assertEquals("김가상", card.name)
+        assertEquals(CARD_TEXT, card.rawText)
+        assertEquals(listOf(a.uri), ocr.alternativeCalls)
+        assertEquals(2, parser.parsed.size)
+        assertEquals(1, ocr.closed) // 비트맵을 놓아요.
+    }
+
+    @Test
+    fun `등록 스캔 - 파서가 원하지 않으면 중국어로 읽지 않아요`() = runTest {
+        val a = candidate("primary:Pictures/명함/normal.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+        ocr.alternatives[a.uri] = withAlternatives
+
+        assertEquals(Outcome.IMPORTED, processorWith(AlternativeAwareParser(wants = false)).processFile(a))
+
+        assertTrue(ocr.alternativeCalls.isEmpty())
+        assertEquals("", repository.cards.values.single().address)
+    }
+
+    @Test
+    fun `등록 스캔 - 중국어 인식이 실패해도 1단계 결과로 등록하고 FAILED가 아니에요`() = runTest {
+        val a = candidate("primary:Pictures/명함/chinese-fails.jpg")
+        ocr.texts[a.uri] = CARD_TEXT // alternatives 없음 = 중국어 인식 실패
+
+        assertEquals(Outcome.IMPORTED, processorWith(AlternativeAwareParser(wants = true)).processFile(a))
+
+        val card = repository.cards.values.single()
+        assertEquals("김가상", card.name)
+        assertEquals("", card.address)
+        assertEquals(CARD_TEXT, card.rawText)
+        assertEquals(ImportStatus.IMPORTED, repository.imports.getValue(a.key).status)
+        assertTrue(logs.any { "중국어 인식 실패" in it })
+    }
+
+    @Test
+    fun `스위치를 끄면 등록 스캔도 다시 인식도 한 번만 인식해요`() = runTest {
+        val a = candidate("primary:Pictures/명함/off.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+        ocr.alternatives[a.uri] = withAlternatives
+        val parser = AlternativeAwareParser(wants = true)
+        val off = processorWith(parser, alternativesEnabled = false)
+
+        assertEquals(Outcome.IMPORTED, off.processFile(a))
+        val id = repository.cards.keys.single()
+        ocr.texts["file:///data/cards/1.jpg"] = CARD_TEXT
+        assertTrue(off.reprocess(id))
+
+        assertTrue(ocr.alternativeCalls.isEmpty())
+        assertEquals(0, parser.asked)
+        assertEquals("", repository.cards.getValue(id).address)
+    }
+
+    @Test
+    fun `다시 인식도 2단계를 거쳐 후보로 찾은 주소를 저장하고 메모는 그대로예요`() = runTest {
+        val id = storedCard()
+        val copyUri = "file:///data/cards/old.jpg"
+        ocr.texts[copyUri] = CARD_TEXT
+        ocr.alternatives[copyUri] = withAlternatives
+
+        assertTrue(processorWith(AlternativeAwareParser(wants = true)).reprocess(id))
+
+        val card = repository.cards.getValue(id)
+        assertEquals("서울特別市 江南區 論峴洞 45", card.address)
+        assertEquals(CARD_TEXT, card.rawText)
+        assertEquals("지난주 미팅", card.memo)
+        assertEquals(listOf(copyUri), ocr.alternativeCalls)
+        assertEquals(1, ocr.closed)
+    }
+
+    @Test
+    fun `다시 인식 - 원본 읽기가 실패하면 사본으로 2단계까지 해요`() = runTest {
+        val key = DocumentKeys.documentKey(TEST_AUTHORITY, "primary:Pictures/명함/a.heic")
+        val originalUri = "content://$TEST_AUTHORITY/tree/x/document/heic"
+        originals[key] = originalUri
+        val id = storedCard(key = key)
+        ocr.errors[originalUri] = java.io.IOException("HEIC 디코드 불가")
+        val copyUri = "file:///data/cards/old.jpg"
+        ocr.texts[copyUri] = CARD_TEXT
+        ocr.alternatives[copyUri] = withAlternatives
+
+        assertTrue(processorWith(AlternativeAwareParser(wants = true)).reprocess(id))
+
+        assertEquals(listOf(originalUri, copyUri), ocr.calls)
+        assertEquals(listOf(copyUri), ocr.alternativeCalls)
+        assertEquals("서울特別市 江南區 論峴洞 45", repository.cards.getValue(id).address)
+    }
+
+    @Test
+    fun `파싱이 실패해도 읽은 이미지는 닫아요`() = runTest {
+        val a = candidate("primary:Pictures/명함/parse-error.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+
+        assertEquals(Outcome.FAILED, processor(ThrowingParser { IllegalStateException("파서") }).processFile(a))
+        assertEquals(1, ocr.closed)
     }
 
     // ---------- 사본 정리 ----------

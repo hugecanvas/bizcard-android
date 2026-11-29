@@ -5,7 +5,6 @@ import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
-import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.domain.model.ScanSummary
 import kotlinx.coroutines.currentCoroutineContext
@@ -57,23 +56,30 @@ internal interface CardImages {
 }
 
 /**
- * 파일 목록 → 처리 계획(처리 기록 규칙) → OCR → 파싱 → "명함 아님" 판정 → 사본 저장 → 등록+기록(한 트랜잭션).
- * Android 의존이 없어 가짜 저장소/OCR로 단위 테스트해요.
+ * 파일 목록 → 처리 계획(처리 기록 규칙) → OCR·파싱(2단계, [TwoStageReader]) → "명함 아님" 판정 → 사본 저장
+ * → 등록+기록(한 트랜잭션). Android 의존이 없어 가짜 저장소/OCR로 단위 테스트해요.
  *
  * 파일 하나의 실패는 Exception뿐 아니라 Error(ExceptionInInitializerError, NoClassDefFoundError,
  * OutOfMemoryError 등)도 FAILED로 기록하고 다음 파일로 넘어가요. 취소(CancellationException)만 다시 던져요.
+ * 2단계(중국어 후보)의 실패는 1단계 결과로 이어 가서 FAILED가 되지 않아요.
  */
 internal class ScanProcessor(
     private val cardRepository: CardRepository,
-    private val cardParser: CardParser,
+    cardParser: CardParser,
     private val images: CardImages,
-    /** content:// 또는 file:// URI 문자열 → OCR 결과 */
-    private val recognize: suspend (imageUri: String) -> OcrResult,
+    /** 이미지(content:// 또는 file:// URI 문자열)를 한국어로 읽고, 필요하면 같은 비트맵을 중국어로 한 번 더 읽어요. */
+    private val ocr: StagedOcr,
     /** 정규화 키 → 현재 폴더에서 열 수 있는 원본 URI. 접근할 수 없으면 null */
     private val resolveOriginal: suspend (key: String) -> String? = { null },
     private val now: () -> Long = System::currentTimeMillis,
     private val log: (message: String, error: Throwable?) -> Unit = { _, _ -> },
+    /** 장마다 남기는 OCR 요약(숫자만) */
+    info: (message: String) -> Unit = {},
+    /** 한자 주소용 2단계 인식 스위치 */
+    alternativesEnabled: Boolean = ScanConfig.HANJA_ALTERNATIVES_ENABLED,
 ) {
+
+    private val reader = TwoStageReader(cardParser, alternativesEnabled, info = info, warn = log)
 
     enum class Outcome {
         IMPORTED,
@@ -193,9 +199,9 @@ internal class ScanProcessor(
         isStillCurrent: suspend () -> Boolean = { true },
     ): Outcome {
         return try {
-            val ocr = recognize(file.uri)
-            val fields = ScanRules.normalized(cardParser.parse(ocr))
-            if (ScanRules.isNotACard(ocr.text, fields)) {
+            val reading = readCard(file.uri)
+            val fields = ScanRules.normalized(reading.fields)
+            if (ScanRules.isNotACard(reading.rawText, fields)) {
                 if (!stillCurrent(isStillCurrent)) {
                     log("폴더가 바뀌어 처리를 멈춰요(명함 아님 기록 안 함): ${file.name}", null)
                     return Outcome.STOPPED
@@ -208,7 +214,7 @@ internal class ScanProcessor(
             val timestamp = now()
             val cardId = try {
                 cardRepository.registerScannedCard(
-                    card = newCard(fields, ocr.text, file.key, imagePath, timestamp),
+                    card = newCard(fields, reading.rawText, file.key, imagePath, timestamp),
                     record = importRecord(file, cardId = null, status = ImportStatus.IMPORTED, at = timestamp),
                 )
             } catch (e: CancellationException) {
@@ -305,6 +311,7 @@ internal class ScanProcessor(
     /**
      * 명함 하나를 다시 인식해요.
      * - 현재 폴더에서 원본에 접근할 수 있으면 원본(등록 때와 같은 해상도)으로, 아니면(또는 원본 인식이 실패하면) 사본으로 OCR해요.
+     * - 등록 스캔과 같은 2단계 처리([TwoStageReader])를 해요.
      * - OCR이 값을 찾은 필드만 바꾸고 빈 필드는 기존 값을 유지해 updateOcrFields로 저장해요(메모·즐겨찾기 보존).
      * - 사본이 없는데(imagePath가 없거나 그 파일이 없음) 원본으로 인식했으면 원본으로 새 사본을 만들어 imagePath로 함께 저장해요.
      *   사본을 만들지 못해도 인식 결과는 저장하고 로그만 남겨요. 사본이 있으면 기존 경로를 그대로 둬요.
@@ -315,16 +322,16 @@ internal class ScanProcessor(
             val card = cardRepository.getCard(cardId) ?: return false
             val originalUri = card.sourceUri?.takeIf { it.isNotBlank() }?.let { originalOrNull(it) }
             val copyUri = card.imagePath?.takeIf { it.isNotBlank() }?.let { images.fileUriOf(it) }
-            val ocr = recognizeFirst(listOfNotNull(originalUri, copyUri), cardId) ?: return false
-            val parsed = cardParser.parse(ocr)
-            if (ScanRules.isNotACard(ocr.text, ScanRules.normalized(parsed))) return false
+            val reading = readFirst(listOfNotNull(originalUri, copyUri), cardId) ?: return false
+            val parsed = reading.fields
+            if (ScanRules.isNotACard(reading.rawText, ScanRules.normalized(parsed))) return false
             // 사본이 없으면 원본만 시도했으므로, 여기까지 왔다면 원본으로 인식한 거예요.
             val restoredPath = if (copyUri == null && originalUri != null) restoreCopy(originalUri, cardId) else null
             try {
                 cardRepository.updateOcrFields(
                     id = card.id,
                     fields = ScanRules.mergeOcrFields(card, parsed),
-                    rawText = ocr.text,
+                    rawText = reading.rawText,
                     imagePath = restoredPath ?: card.imagePath,
                     updatedAt = now(),
                 )
@@ -361,14 +368,34 @@ internal class ScanProcessor(
         null
     }
 
-    private suspend fun recognizeFirst(sources: List<String>, cardId: Long): OcrResult? {
+    /** 이미지 하나를 읽고 파싱해요(2단계 포함). 읽기 실패·1단계 파싱 실패는 던져요. */
+    private suspend fun readCard(imageUri: String): CardReading {
+        val pass = ocr.readKorean(imageUri)
+        try {
+            return reader.read(pass)
+        } finally {
+            pass.close()
+        }
+    }
+
+    /**
+     * 차례대로 읽어 첫 번째로 읽힌 이미지의 결과를 돌려줘요. 이미지 읽기(디코드·한국어 인식)가 실패하면 다음 이미지로,
+     * 파싱이 실패하면 던져요(다른 이미지로 다시 해도 같은 파서라서요). 모두 못 읽으면 null
+     */
+    private suspend fun readFirst(sources: List<String>, cardId: Long): CardReading? {
         for (source in sources) {
-            try {
-                return recognize(source)
+            val pass = try {
+                ocr.readKorean(source)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 log("다시 인식 중 이미지 읽기 실패(id=$cardId), 다음 이미지로 시도해요", e)
+                continue
+            }
+            try {
+                return reader.read(pass)
+            } finally {
+                pass.close()
             }
         }
         return null

@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 한국어·중국어 OCR 결과 합치기 규칙. 글자 상자는 실제처럼 "인쇄된 자리"에 맞춰 만들어요.
- * 기본 배치: 한 글자 40px, 낱말 사이 20px, 줄 높이 100..140.
+ * 섞은 읽기(한국어 줄 + 중국어 한자 묶음) 규칙. 결과는 후보일 뿐이고 한국어 줄 글자는 바뀌지 않아요.
+ * 글자 상자는 실제처럼 "인쇄된 자리"에 맞춰 만들어요. 기본 배치: 한 글자 40px, 낱말 사이 20px, 줄 높이 100..140.
  * 예: "서울特別市 江南區 論峴洞 45" → 서울 100..180, 特別市 180..300, 江南區 320..440, 論峴洞 460..580, 45 600..640
  */
 class HanjaMergeTest {
@@ -25,11 +25,9 @@ class HanjaMergeTest {
         words = words.toList(),
     )
 
-    private fun unchanged(lines: List<OcrTextLine>) = lines.map { MergedLine(it.text, it.box) }
+    private fun readings(korean: List<OcrTextLine>, chinese: List<OcrTextLine>) = HanjaMerge.merge(korean, chinese).readings
 
-    private fun texts(result: HanjaMerge.Result) = result.lines.map { it.text }
-
-    // ── 한자 줄 합치기 ──
+    // ── 섞은 읽기 만들기 ──
 
     @Test
     fun `브리프 예시 - 한국어 쓰레기 자리에 중국어 한자만 끼워 넣어요`() {
@@ -38,10 +36,29 @@ class HanjaMergeTest {
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(listOf("서울特別市 江南區"), texts(result))
-        assertEquals(OcrBox(100, 100, 440, 140), result.lines.single().box)
+        assertEquals(listOf("서울特別市 江南區"), result.readings)
         assertEquals(2, result.stats.merged)
         assertEquals(1, result.stats.changedLines)
+    }
+
+    @Test
+    fun `D1 - 한국어가 자신 있게 읽은 한글 위의 중국어 오인식 한자는 빼요`() {
+        // Checker#4 p04: 인쇄 "서울特別市" → 한국어 "서울케과", 중국어가 울 자리를 量으로 읽어 "量特別市"
+        val korean = listOf(line(joined(word("서울", 100, 180, 0.95f), word("케과", 180, 260, 0.5f))))
+        val chinese = listOf(line(word("量特別市", 140, 300, 0.7f)))
+
+        val result = HanjaMerge.merge(korean, chinese)
+
+        assertEquals(listOf("서울特別市"), result.readings)
+        assertEquals(1, result.stats.trimmedGlyphs)
+    }
+
+    @Test
+    fun `글자별 신뢰도를 모르면(낱말 신뢰도뿐) 끝 한자를 빼지 못해 오인식이 남아요 - 파서 사전이 걸러요`() {
+        val korean = listOf(line(word("서울케과", 100, 260, 0.6f)))
+        val chinese = listOf(line(word("量特別市", 140, 300, 0.7f)))
+
+        assertEquals(listOf("서量特別市"), readings(korean, chinese))
     }
 
     @Test
@@ -50,33 +67,33 @@ class HanjaMergeTest {
         val korean = listOf(line(word("짜과", 100, 340, 0.4f), word("235", 380, 440, 0.97f)))
         val chinese = listOf(line(word("京畿道", 100, 220, 0.9f), word("城南市", 240, 360, 0.88f), word("235", 380, 440, 0.95f)))
 
-        assertEquals(listOf("京畿道 城南市 235"), texts(HanjaMerge.merge(korean, chinese)))
+        assertEquals(listOf("京畿道 城南市 235"), readings(korean, chinese))
     }
 
     @Test
-    fun `한글과 영문이 섞인 쓰레기는 한국어 신뢰도가 중간이어도 바꿔요`() {
-        // 탐사 p06: "서울特別市 江南區 論峴洞 45" → "서울B과 H좌E 45"
-        val korean = listOf(
-            line(joined(word("서울", 100, 180, 0.9f), word("B과", 180, 300, 0.7f)), word("H좌E", 320, 440, 0.7f), word("45", 600, 640)),
-        )
-        val chinese = listOf(
-            line(joined(word("AI", 100, 180, 0.2f), word("特別市", 180, 300, 0.8f)), word("江南區", 320, 440, 0.8f), word("45", 600, 640)),
-        )
+    fun `D2 - 신뢰도가 중간인 진짜 한자도 후보에는 넣고 아주 낮은 것만 버려요`() {
+        val korean = listOf(line(word("짜과", 100, 340, 0.4f), word("235", 380, 440, 0.97f)))
+        val middle = listOf(line(word("京畿道", 100, 220, 0.45f), word("城南市", 240, 360, 0.5f), word("235", 380, 440)))
+        val tooLow = listOf(line(word("京畿道", 100, 220, 0.2f), word("城南市", 240, 360, 0.25f), word("235", 380, 440)))
 
-        assertEquals(listOf("서울特別市 江南區 45"), texts(HanjaMerge.merge(korean, chinese)))
+        assertEquals(listOf("京畿道 城南市 235"), readings(korean, middle))
+        val low = HanjaMerge.merge(korean, tooLow)
+        assertEquals(listOf<String?>(null), low.readings)
+        assertEquals(2, low.stats.skippedLowConfidence)
     }
 
     @Test
-    fun `한국어가 빠뜨린 자리에는 신뢰도가 높을 때만 끼워 넣고 앞 낱말에 붙여요`() {
+    fun `한국어가 빠뜨린 자리에는 신뢰도가 조금 더 높을 때만 끼워 넣고 앞 낱말에 붙여요`() {
         // 탐사 p13: "서울特別市 강남구" → 한국어 "서울 강남구"(特別市가 통째로 빠짐)
         val korean = listOf(line(word("서울", 100, 180), word("강남구", 320, 440)))
-        val strong = listOf(line(joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.85f)), word("UV", 320, 440, 0.3f)))
-        val weak = listOf(line(joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.65f)), word("UV", 320, 440, 0.3f)))
+        val strong = listOf(line(joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.55f)), word("UV", 320, 440, 0.3f)))
+        val weak = listOf(line(joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.45f)), word("UV", 320, 440, 0.3f)))
 
-        assertEquals(listOf("서울特別市 강남구"), texts(HanjaMerge.merge(korean, strong)))
-        assertEquals(1, HanjaMerge.merge(korean, strong).stats.inserted)
+        val strongResult = HanjaMerge.merge(korean, strong)
+        assertEquals(listOf("서울特別市 강남구"), strongResult.readings)
+        assertEquals(1, strongResult.stats.inserted)
         val weakResult = HanjaMerge.merge(korean, weak)
-        assertEquals(unchanged(korean), weakResult.lines)
+        assertEquals(listOf<String?>(null), weakResult.readings)
         assertEquals(1, weakResult.stats.skippedLowConfidence)
     }
 
@@ -87,14 +104,14 @@ class HanjaMergeTest {
         // 중국어 줄은 한국어 줄과 겹치지만, 한자 묶음은 한국어 줄 끝에서 600px 떨어져 있어요.
         val far = listOf(line(word("XY", 100, 180, 0.3f), word("江南區", 780, 900, 0.9f)))
 
-        assertEquals(listOf("서울特別市"), texts(HanjaMerge.merge(korean, near)))
+        assertEquals(listOf("서울特別市"), readings(korean, near))
         val farResult = HanjaMerge.merge(korean, far)
-        assertEquals(unchanged(korean), farResult.lines)
+        assertEquals(listOf<String?>(null), farResult.readings)
         assertEquals(1, farResult.stats.skippedNoPlace)
     }
 
     @Test
-    fun `한글 한자 섞인 줄 - 한자 자리만 바뀌고 한글 낱말과 숫자는 그대로예요`() {
+    fun `한글 한자 섞인 줄 - 한자 자리만 바뀌고 자신 있게 읽은 한글 낱말과 숫자는 그대로예요`() {
         // 인쇄 "서울特別市 강남구 論峴洞 45, 가상빌딩 3층" → 한국어 "서울 강남구 습4로7 45, 가상빌딩 3층"
         val korean = listOf(
             line(
@@ -109,7 +126,7 @@ class HanjaMergeTest {
         val chinese = listOf(
             line(
                 joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.9f)),
-                // 중국어가 한글 "강남구"를 한자로 잘못 읽었지만, 한국어 신뢰도가 높아 그대로 둬요.
+                // 중국어가 한글 "강남구"를 한자로 잘못 읽었지만, 한국어가 자신 있게 읽어 그대로 둬요.
                 word("江南口", 320, 440, 0.7f),
                 word("論峴洞", 460, 580, 0.9f),
                 word("45,", 600, 660),
@@ -121,39 +138,16 @@ class HanjaMergeTest {
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(listOf("서울特別市 강남구 論峴洞 45, 가상빌딩 3층"), texts(result))
+        assertEquals(listOf("서울特別市 강남구 論峴洞 45, 가상빌딩 3층"), result.readings)
         assertEquals(2, result.stats.merged)
         assertEquals(1, result.stats.skippedKoreanTrusted)
         assertEquals(1, result.stats.skippedSingle)
     }
 
-    @Test
-    fun `한국어 줄이 통째로 빠진 한자 줄은 조건을 만족할 때만 새 줄로 더해요`() {
-        // 탐사 p07·p09: 궁서·굴림 한자 주소 줄을 한국어가 통째로 빠뜨림
-        val korean = listOf(line(word("김가상", 100, 220, top = 20, bottom = 60)))
-        val chinese = listOf(
-            line(
-                word("仁川廣域市", 100, 300, 0.85f),
-                word("延壽區", 320, 440, 0.85f),
-                word("松島洞", 460, 580, 0.85f),
-                word("12", 600, 640, 0.9f),
-            ),
-            // 신뢰도가 낮은 줄(로고·도형을 읽었을 수 있음)
-            line(word("王國", 100, 180, 0.5f, top = 300, bottom = 340), word("中心", 200, 280, 0.5f, top = 300, bottom = 340)),
-            // 한자 비율이 낮은 줄
-            line(word("ABCDEFG", 100, 380, 0.9f, top = 400, bottom = 440), word("大路", 400, 480, 0.9f, top = 400, bottom = 440)),
-        )
-
-        val result = HanjaMerge.merge(korean, chinese)
-
-        assertEquals(listOf("김가상", "仁川廣域市 延壽區 松島洞 12"), texts(result))
-        assertEquals(1, result.stats.addedLines)
-    }
-
-    // ── 정상 줄 불변 (가장 중요한 약속) ──
+    // ── 섞은 읽기를 만들지 않는 경우 ──
 
     @Test
-    fun `한자가 없는 정상 한글 줄은 중국어가 한자로 자신 있게 읽어도 그대로예요`() {
+    fun `한자가 없는 정상 한글 줄은 중국어가 한자로 자신 있게 읽어도 섞은 읽기가 없어요`() {
         val korean = listOf(
             line(word("서울특별시", 100, 300), word("강남구", 320, 440, 0.93f), word("테헤란로", 460, 620, 0.92f), word("427", 640, 700)),
             line(word("김가상", 100, 220, top = 20, bottom = 60)),
@@ -165,24 +159,13 @@ class HanjaMergeTest {
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(unchanged(korean), result.lines)
+        assertEquals(listOf<String?>(null, null), result.readings)
         assertEquals(0, result.stats.merged)
         assertEquals(4, result.stats.skippedKoreanTrusted)
     }
 
     @Test
-    fun `한글만으로 된 줄은 신뢰도 차이가 작으면 바꾸지 않아요`() {
-        val korean = listOf(line(joined(word("서울", 100, 180), word("케과", 180, 300, 0.7f))))
-        val chinese = listOf(line(joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.8f))))
-
-        val result = HanjaMerge.merge(korean, chinese)
-
-        assertEquals(unchanged(korean), result.lines)
-        assertEquals(1, result.stats.skippedKoreanPreferred)
-    }
-
-    @Test
-    fun `영문·숫자 줄 - 줄표를 한자로 읽어도 그대로예요`() {
+    fun `영문·숫자 줄 - 줄표를 한자로 읽어도 섞은 읽기가 없어요`() {
         val korean = listOf(
             line(word("M.", 100, 140), word("010-0000-1234", 160, 420, 0.7f)),
             line(word("sample@example.com", 100, 460, 0.9f, top = 200, bottom = 240)),
@@ -198,31 +181,42 @@ class HanjaMergeTest {
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(unchanged(korean), result.lines)
+        assertEquals(listOf<String?>(null, null, null), result.readings)
         assertEquals(2, result.stats.skippedSingle)
         assertEquals(1, result.stats.skippedStrokeLike)
     }
 
     @Test
-    fun `장식 선을 한자로 읽은 줄은 새 줄로 더하지 않아요`() {
-        val korean = listOf(line(word("김가상", 100, 220)))
-        val chinese = listOf(line(word("一一一一一一", 100, 700, 0.95f, top = 300, bottom = 340)))
-
-        assertEquals(unchanged(korean), HanjaMerge.merge(korean, chinese).lines)
-    }
-
-    @Test
-    fun `글자 위치를 모르는 한국어 줄은 건드리지 않아요`() {
+    fun `글자 위치를 모르는 한국어 줄에는 섞은 읽기를 만들지 않아요`() {
         val korean = listOf(OcrTextLine("서울쓰뭐뭐 짜과", OcrBox(100, 100, 440, 140), emptyList()))
         val chinese = listOf(line(joined(word("AB", 100, 180, 0.3f), word("特別市", 180, 300, 0.9f)), word("江南區", 320, 440, 0.9f)))
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(unchanged(korean), result.lines)
+        assertEquals(listOf<String?>(null), result.readings)
         assertEquals(2, result.stats.skippedNoPlace)
     }
 
-    // ── 상자 어긋남 ──
+    @Test
+    fun `다른 행의 중국어 줄로는 섞은 읽기를 만들지 않아요`() {
+        val korean = listOf(line(joined(word("서울", 100, 180), word("쓰뭐뭐", 180, 300, 0.4f))))
+        // 세로로 10px만 겹쳐요(낮은 쪽 높이 40px의 절반 이상 겹쳐야 같은 행).
+        val otherRow = listOf(line(word("江南", 100, 180, 0.9f, top = 130, bottom = 170)))
+
+        assertEquals(listOf<String?>(null), readings(korean, otherRow))
+    }
+
+    @Test
+    fun `중국어 결과가 없으면 섞은 읽기가 없어요`() {
+        val korean = listOf(line(word("서울쓰뭐뭐", 100, 300, 0.4f)), line(word("김가상", 100, 220, top = 20, bottom = 60)))
+
+        val result = HanjaMerge.merge(korean, emptyList())
+
+        assertEquals(listOf<String?>(null, null), result.readings)
+        assertEquals(HanjaMerge.Stats(), result.stats)
+    }
+
+    // ── 상자 어긋남·겹침 ──
 
     @Test
     fun `두 인식기 상자가 조금 어긋나도 같은 자리로 봐요`() {
@@ -234,19 +228,7 @@ class HanjaMergeTest {
             ),
         )
 
-        assertEquals(listOf("서울特別市 江南區"), texts(HanjaMerge.merge(korean, chinese)))
-    }
-
-    @Test
-    fun `다른 행의 중국어 줄은 한국어 줄을 바꾸지 않아요`() {
-        val korean = listOf(line(joined(word("서울", 100, 180), word("쓰뭐뭐", 180, 300, 0.4f))))
-        // 세로로 10px만 겹쳐요(낮은 쪽 높이 40px의 절반 이상 겹쳐야 같은 행).
-        val otherRow = listOf(line(word("江南", 100, 180, 0.9f, top = 130, bottom = 170)))
-
-        val result = HanjaMerge.merge(korean, otherRow)
-
-        assertEquals(korean.single().text, result.lines.first().text)
-        assertEquals(korean.single().box, result.lines.first().box)
+        assertEquals(listOf("서울特別市 江南區"), readings(korean, chinese))
     }
 
     @Test
@@ -259,41 +241,37 @@ class HanjaMergeTest {
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(listOf("서울特別市"), texts(result))
+        assertEquals(listOf("서울特別市"), result.readings)
         assertEquals(1, result.stats.skippedNoPlace)
     }
 
-    // ── 중국어 결과 없음/실패 ──
+    // ── 신뢰도 ──
 
     @Test
-    fun `중국어 결과가 없으면 한국어 결과 그대로예요`() {
-        val korean = listOf(line(word("서울쓰뭐뭐", 100, 300, 0.4f)), line(word("김가상", 100, 220, top = 20, bottom = 60)))
-
-        val result = HanjaMerge.merge(korean, emptyList())
-
-        assertEquals(unchanged(korean), result.lines)
-        assertEquals(HanjaMerge.Stats(), result.stats)
-    }
-
-    @Test
-    fun `중국어 인식기가 신뢰도를 주지 않으면 합치지 않아요`() {
+    fun `중국어 인식기가 신뢰도를 주지 않아도 후보에는 넣고 분포의 없음에 세요`() {
         val korean = listOf(line(joined(word("서울", 100, 180), word("B과", 180, 300, 0.4f))))
         val chinese = listOf(line(joined(word("XY", 100, 180, null), word("特別市", 180, 300, null))))
 
         val result = HanjaMerge.merge(korean, chinese)
 
-        assertEquals(unchanged(korean), result.lines)
-        assertEquals(1, result.stats.skippedNoConfidence)
+        assertEquals(listOf("서울特別市"), result.readings)
+        assertEquals(listOf(1, 0, 0, 0, 0), result.stats.confidenceBuckets)
     }
 
     @Test
-    fun `한국어 신뢰도를 모르면 섞인 글자이거나 빈자리일 때만 바꿔요`() {
-        val noisy = listOf(line(joined(word("서울", 100, 180, null), word("B과", 180, 300, null))))
-        val clean = listOf(line(joined(word("서울", 100, 180, null), word("케과", 180, 300, null))))
-        val chinese = listOf(line(joined(word("XY", 100, 180, 0.3f), word("特別市", 180, 300, 0.9f))))
+    fun `로그용 신뢰도 분포는 두 글자 이상 묶음을 구간별로 세요`() {
+        val korean = listOf(line(word("가나다라마바사아자차카타파하", 100, 660, 0.3f)))
+        val chinese = listOf(
+            line(
+                word("江南", 100, 180, 0.2f),
+                word("大路", 200, 280, 0.45f),
+                word("中洞", 300, 380, 0.7f),
+                word("驛三", 400, 480, 0.9f),
+                word("松島", 500, 580, null),
+            ),
+        )
 
-        assertEquals(listOf("서울特別市"), texts(HanjaMerge.merge(noisy, chinese)))
-        assertEquals(unchanged(clean), HanjaMerge.merge(clean, chinese).lines)
+        assertEquals(listOf(1, 1, 1, 1, 1), HanjaMerge.merge(korean, chinese).stats.confidenceBuckets)
     }
 
     // ── 문자 판정 ──
@@ -313,10 +291,10 @@ class HanjaMergeTest {
     }
 
     @Test
-    fun `섞인 글자 판정 - 한글에 영문·기호가 끼면 쓰레기 흔적, 숫자·흔한 부호는 정상`() {
-        listOf("B과", "H좌E", "#케라", "OOF을", "R가즘튜", "끓E").forEach { assertTrue(it, HanjaMerge.isMixedScript(it)) }
-        listOf("3층", "(주)가상누리", "45,", "가상빌딩", "Example", "010-0000", "서울·경기").forEach {
-            assertFalse(it, HanjaMerge.isMixedScript(it))
-        }
+    fun `의미 있는 한자 수 - 획이 단순한 한자와 한글·숫자는 세지 않아요`() {
+        assertEquals(5, HanjaMerge.meaningfulHanjaCount("서울特別市 江南 45"))
+        assertEquals(0, HanjaMerge.meaningfulHanjaCount("010一0000一1234"))
+        assertEquals(1, HanjaMerge.meaningfulHanjaCount("口中"))
+        assertEquals(0, HanjaMerge.meaningfulHanjaCount("M.010-0000-1234"))
     }
 }

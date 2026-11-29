@@ -48,7 +48,7 @@ class ScanControllerTest {
             cardRepository = repository,
             cardParser = parser,
             images = images,
-            recognize = { uri -> ocr.recognize(uri) },
+            ocr = ocr,
             now = { 50_000L },
         ),
         messageFor = { kind -> "문구:$kind" },
@@ -66,7 +66,7 @@ class ScanControllerTest {
             settings = noFolder,
             hasAccess = { true },
             listFiles = { fail("목록을 읽으면 안 돼요"); FolderListing(emptyList()) },
-            processor = ScanProcessor(repository, SimpleParser, images, { ocr.recognize(it) }),
+            processor = ScanProcessor(repository, SimpleParser, images, ocr),
             messageFor = { kind -> "문구:$kind" },
         )
 
@@ -186,7 +186,7 @@ class ScanControllerTest {
             settings = failingSettings,
             hasAccess = { true },
             listFiles = { FolderListing(emptyList()) },
-            processor = ScanProcessor(repository, SimpleParser, images, { ocr.recognize(it) }),
+            processor = ScanProcessor(repository, SimpleParser, images, ocr),
             messageFor = { kind -> "문구:$kind" },
             now = { 1L },
         )

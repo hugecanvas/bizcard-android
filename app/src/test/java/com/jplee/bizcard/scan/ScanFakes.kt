@@ -228,13 +228,22 @@ internal class FakeSettingsRepository(folderUri: String? = null, parserVersion: 
     val value: AppSettings get() = state.value
 }
 
-/** 정해 둔 URI별 OCR 텍스트를 돌려주는 가짜 인식기. 없는 URI는 디코드 실패로 봐요. */
-internal class FakeOcr {
+/**
+ * 정해 둔 URI별 OCR 텍스트를 돌려주는 가짜 인식기(1단계 한국어). 없는 URI는 디코드 실패로 봐요.
+ * 2단계(중국어 후보)는 [alternatives]에 URI별 결과를 넣으면 그 결과를, 없으면 실패를 돌려줘요.
+ */
+internal class FakeOcr : StagedOcr {
     val texts = mutableMapOf<String, String>()
     val errors = mutableMapOf<String, Throwable>()
     val calls = mutableListOf<String>()
     /** 이 URI를 인식하기 시작할 때 실행할 일 (스캔 중 폴더 변경 재현용) */
     val onRecognize = mutableMapOf<String, suspend () -> Unit>()
+    /** URI별 2단계 결과(후보를 붙인 결과). 없으면 2단계가 실패해요. */
+    val alternatives = mutableMapOf<String, OcrResult>()
+    /** 2단계를 부른 URI */
+    val alternativeCalls = mutableListOf<String>()
+    /** 닫은 이미지 수 */
+    var closed = 0
 
     suspend fun recognize(uri: String): OcrResult {
         calls += uri
@@ -242,6 +251,42 @@ internal class FakeOcr {
         errors[uri]?.let { throw it }
         val text = texts[uri] ?: throw java.io.IOException("디코드 실패: $uri")
         return OcrResult(text = text, lines = text.lines().map { com.jplee.bizcard.domain.model.OcrLine(it) })
+    }
+
+    override suspend fun readKorean(imageUri: String): KoreanPass {
+        val first = recognize(imageUri)
+        return object : KoreanPass {
+            override val result: OcrResult = first
+            override val elapsedMs: Long = 0
+            override suspend fun readAlternatives(): AlternativePass {
+                alternativeCalls += imageUri
+                val second = alternatives[imageUri] ?: throw IllegalStateException("중국어 인식 실패")
+                return AlternativePass(second, chineseMs = 0, stats = AlternativeReadings.Stats())
+            }
+            override fun close() {
+                closed++
+            }
+        }
+    }
+}
+
+/**
+ * 한자 주소 후보를 쓰는 가짜 파서: [SimpleParser] 필드에, 줄 후보 중 "特別市"가 든 첫 후보를 주소로 더해요.
+ * [wants]가 true면 늘 후보를 달라고 해요. 받은 OCR 결과와 질문 횟수를 기록해요.
+ */
+internal class AlternativeAwareParser(private val wants: Boolean = true) : CardParser {
+    val parsed = mutableListOf<OcrResult>()
+    var asked = 0
+
+    override fun parse(result: OcrResult): ParsedCardFields {
+        parsed += result
+        val address = result.lines.flatMap { it.alternatives }.firstOrNull { "特別市" in it }.orEmpty()
+        return SimpleParser.parse(result).copy(address = address)
+    }
+
+    override fun wantsAlternativeReadings(result: OcrResult, parsed: ParsedCardFields): Boolean {
+        asked++
+        return wants
     }
 }
 

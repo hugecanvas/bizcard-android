@@ -48,9 +48,11 @@ internal class DefaultCardScanner(
         cardRepository = cardRepository,
         cardParser = cardParser,
         images = imageStore,
-        recognize = { uri -> ocrEngine.recognize(Uri.parse(uri)) },
+        // ML Kit 엔진이면 같은 비트맵으로 2단계(중국어 후보)까지, 다른 엔진이면 한 번 인식만 해요.
+        ocr = (ocrEngine as? MlKitOcrEngine)?.staged ?: SinglePassOcr { uri -> ocrEngine.recognize(Uri.parse(uri)) },
         resolveOriginal = { key -> originalUriFor(key) },
         log = { message, error -> Log.w(TAG, message, error) },
+        info = { message -> Log.i(TAG, message) },
     )
 
     private val controller = ScanController(

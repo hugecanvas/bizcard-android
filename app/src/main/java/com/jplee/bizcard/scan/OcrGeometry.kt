@@ -4,8 +4,8 @@ import kotlin.math.max
 import kotlin.math.min
 
 /*
- * 인식기 결과를 Android 클래스 없이 다루기 위한 모델이에요(한국어·중국어 결과 합치기용, JVM 단위 테스트 대상).
- * 좌표는 OCR에 넘긴 비트맵의 픽셀 기준이에요. 원본 이미지 좌표로 바꾸는 일은 [MlKitOcrEngine]이 해요.
+ * 인식기 결과를 Android 클래스 없이 다루기 위한 모델이에요(한국어 줄에 중국어 후보 붙이기용, JVM 단위 테스트 대상).
+ * 좌표는 OCR에 넘긴 비트맵의 픽셀 기준이에요. 원본 이미지 좌표로 바꾸는 일은 [OcrResults]가 해요.
  */
 
 /** 축에 맞춘 상자 (비트맵 픽셀) */
@@ -56,9 +56,9 @@ internal data class OcrWord(val glyphs: List<OcrGlyph>) {
 
 /**
  * 인식기 결과 한 줄.
- * @param text 인식기가 준 줄 글자(앞뒤 공백 제거). 합치기에서 바뀌지 않은 줄은 이 값이 그대로 나가요.
+ * @param text 인식기가 준 줄 글자(앞뒤 공백 제거). 결과(OcrLine.text)에는 늘 이 값이 그대로 나가요.
  * @param box 줄 상자. 인식기가 주지 않았으면 null
- * @param words 글자 위치까지 아는 낱말들. 위치를 모르는 글자가 있으면 비어 있어요(그 줄은 합치기에서 건드리지 않아요).
+ * @param words 글자 위치까지 아는 낱말들. 위치를 모르는 글자가 있으면 비어 있어요(그 줄에는 섞은 읽기를 만들지 않아요).
  */
 internal data class OcrTextLine(val text: String, val box: OcrBox?, val words: List<OcrWord>) {
     /** 낱말을 한 칸 띄어 이었을 때 [text]와 같아서 글자 단위로 다시 만들어도 원문이 바뀌지 않는지 */
@@ -75,9 +75,6 @@ internal data class OcrTextLine(val text: String, val box: OcrBox?, val words: L
         private val WHITESPACE = Regex("\\s+")
     }
 }
-
-/** 합친 결과 한 줄 (비트맵 픽셀 좌표) */
-internal data class MergedLine(val text: String, val box: OcrBox?)
 
 /**
  * 인식기의 Line/Element/Symbol을 [OcrTextLine]으로 바꾸는 순수 규칙이에요(Android 쪽은 값만 꺼내 넘겨요).
@@ -99,7 +96,7 @@ internal object OcrLineBuilder {
      * 줄 하나를 만들어요.
      * - 글자(Symbol) 글자를 이은 값이 Element 글자와 같으면 Symbol 상자를 써요. 아니면 Element 상자를 글자 수로 나눠요.
      * - Element 사이 띄어쓰기는 줄 글자([lineText])에서 찾아요. 줄 글자와 맞춰지지 않으면 Element마다 낱말로 봐요.
-     * - 위치를 모르는 Element(상자 없음, 글자 안 공백)가 있으면 낱말을 비워요(합치기에서 건드리지 않음).
+     * - 위치를 모르는 Element(상자 없음, 글자 안 공백)가 있으면 낱말을 비워요(섞은 읽기를 만들지 않음).
      * - 글자 신뢰도가 없으면 Element → 줄 신뢰도를 써요.
      */
     fun build(
