@@ -23,6 +23,14 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // JVM 정규식(OpenJDK)과 기기 정규식(ICU)이 다르게 동작할 수 있어서, 같은 테스트 케이스를
+    // JVM 단위 테스트(test)와 기기 테스트(androidTest) 양쪽에서 돌릴 수 있게 공유 폴더를 둬요.
+    sourceSets {
+        getByName("test").java.srcDir("src/sharedTest/java")
+        getByName("androidTest").java.srcDir("src/sharedTest/java")
     }
 
     signingConfigs {
@@ -106,4 +114,8 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

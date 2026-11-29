@@ -22,7 +22,11 @@ data class BusinessCard(
     val memo: String = "",
     /** 앱 내부 저장소(filesDir/cards/)에 복사한 명함 이미지의 절대 경로. 프리뷰에 사용해요. */
     val imagePath: String? = null,
-    /** 원본 이미지의 SAF document URI 문자열 (중복 처리 방지 키) */
+    /**
+     * 원본 이미지의 정규화된 document URI 문자열 (중복 처리 방지 키).
+     * 선택한 폴더(tree)와 무관한 형태예요: DocumentsContract.buildDocumentUri(authority, documentId).
+     * 파일을 열 때는 현재 폴더 tree URI로 다시 만들어 써요.
+     */
     val sourceUri: String? = null,
     /** OCR 원문 전체 텍스트 (검수/재파싱용) */
     val rawText: String = "",
@@ -82,33 +86,61 @@ enum class ImportStatus {
     /** 명함으로 등록됨 */
     IMPORTED,
 
-    /** OCR/저장 중 오류 (다음 강제 스캔 때 다시 시도) */
+    /**
+     * OCR/파싱/저장 중 오류.
+     * 일반 스캔에서는 파일이 바뀌었거나(lastModified/size) 마지막 시도 후 1시간이 지났을 때만,
+     * 강제 스캔에서는 항상 다시 시도해요.
+     */
     FAILED,
 
-    /** 텍스트가 거의 없어 명함이 아니라고 판단함 */
+    /** 텍스트가 거의 없어 명함이 아니라고 판단함 (강제 스캔 때만 다시 시도) */
     NOT_A_CARD,
 }
 
 /** 폴더 안 이미지 파일 처리 기록. 같은 파일을 두 번 등록하지 않기 위해 써요. */
 data class ImportRecord(
+    /** 정규화된 document URI (BusinessCard.sourceUri와 같은 형식) */
     val sourceUri: String,
     val lastModified: Long,
     val size: Long,
     val cardId: Long?,
     val status: ImportStatus,
+    /** 마지막으로 처리(시도)한 시각 */
     val importedAt: Long = System.currentTimeMillis(),
+    /** 사용자에게 보여줄 파일 이름 (예: IMG_0001.jpg). 예전 기록은 ""일 수 있어요. */
+    val displayName: String = "",
 )
 
 data class ScanSummary(
+    /** 폴더에서 찾은 대상 이미지 수 */
     val totalFiles: Int = 0,
+    /** 이번 스캔에서 새로 등록한 명함 수 */
     val imported: Int = 0,
+    /** 이미 처리한 기록이 있어 건너뛴 파일 수 */
     val skipped: Int = 0,
+    /** 이번 스캔에서 명함이 아니라고 판정한 파일 수 */
+    val notCard: Int = 0,
+    /** 이번 스캔에서 처리하지 못한 파일 수 */
     val failed: Int = 0,
 )
 
+/** 스캔 실패 종류. 화면이 어떤 조치를 권할지 정해요. */
+enum class ScanFailure {
+    /** 폴더 권한을 잃었거나 폴더가 없어짐 → 폴더 다시 지정 */
+    FOLDER_ACCESS,
+
+    /** 폴더 목록을 읽지 못함(일시적) → 다시 시도 */
+    FOLDER_READ,
+
+    /** 예상하지 못한 오류 → 다시 시도 */
+    UNEXPECTED,
+}
+
 sealed interface ScanState {
     data object Idle : ScanState
+
+    /** @param total 이번 스캔에서 실제로 처리할 파일 수 (이미 처리해 건너뛸 파일은 빼요) */
     data class Running(val processed: Int, val total: Int) : ScanState
     data class Finished(val summary: ScanSummary, val finishedAt: Long) : ScanState
-    data class Failed(val message: String) : ScanState
+    data class Failed(val message: String, val kind: ScanFailure = ScanFailure.UNEXPECTED) : ScanState
 }

@@ -1,10 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!--
         기본 주소록을 쓰지 않으므로 연락처 권한이 없어요.
         명함 폴더는 SAF(폴더 선택)로 접근하므로 저장소 권한도 필요 없어요.
     -->
+
+    <!--
+        ML Kit의 사용 통계 전송 모듈(datatransport transport-backend-cct)이 INTERNET 권한을 넣어요.
+        이 앱은 번들 모델로 기기 안에서만 OCR하고 외부로 아무것도 보내지 않으므로 병합 결과에서 빼요.
+        ACCESS_NETWORK_STATE는 WorkManager도 쓰고 데이터를 보내는 권한이 아니라서 그대로 둬요.
+    -->
+    <uses-permission
+        android:name="android.permission.INTERNET"
+        tools:node="remove" />
 
     <!-- 전화/문자/메일/웹/지도 앱을 찾을 수 있도록 패키지 가시성을 선언해요. -->
     <queries>
