@@ -93,7 +93,7 @@ enum class ImportStatus {
      */
     FAILED,
 
-    /** 텍스트가 거의 없어 명함이 아니라고 판단함 (강제 스캔 때만 다시 시도) */
+    /** 텍스트가 거의 없어 명함이 아니라고 판단함 (파일이 바뀌었거나(lastModified/size) 강제 스캔 때 다시 시도) */
     NOT_A_CARD,
 }
 

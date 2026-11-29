@@ -3,6 +3,8 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+*.p12
+*.pfx
 
 # 빌드 산출물
 .gradle/

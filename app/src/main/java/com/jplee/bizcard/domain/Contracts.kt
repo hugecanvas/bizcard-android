@@ -107,6 +107,16 @@ interface CardRepository {
     fun observeUnrecognizedImports(): Flow<List<ImportRecord>> = flow {
         emit(allImports().filter { it.status != ImportStatus.IMPORTED }.sortedByDescending { it.importedAt })
     }
+
+    /**
+     * 폴더를 끝까지 읽은 스캔에서, 이번 목록에 없는 파일의 "명함 아님·처리 실패" 기록(NOT_A_CARD, FAILED이고
+     * cardId가 없는 것)을 지워요. 사용자가 지운 명함의 기록(IMPORTED, cardId 없음)은 일반 스캔에서
+     * 되살아나지 않도록 남겨요. 중간에 멈춘 스캔에서는 부르지 않아요.
+     * 기본 구현은 호환용(아무것도 지우지 않음)이고, data 구현이 한 쿼리로 재정의해요.
+     * @param presentKeys 이번 스캔에서 폴더에 있던 파일의 정규화 키
+     * @return 지운 기록 수
+     */
+    suspend fun pruneUnrecognizedImports(presentKeys: Set<String>): Int = 0
 }
 
 /** 앱 설정 (담당: data) */
@@ -158,6 +168,8 @@ interface CardScanner {
      * 폴더의 이미지 중 아직 처리하지 않은 파일을 등록해요. 동시에 여러 번 불려도 한 번만 돌아요.
      * 파일 하나의 실패(Exception뿐 아니라 Error 포함, 취소 제외)는 FAILED로 기록하고 다음 파일로 넘어가요.
      * 스캔이 끝나면 state는 반드시 Finished 또는 Failed가 돼요(Running에 남지 않아요).
+     * 스캔 중에 설정의 폴더가 바뀌면 그 자리에서 멈춰요(아직 처리하지 않은 파일은 기록하지 않음).
+     * 이어서 들어온 요청이 새 폴더를 스캔해요.
      * @param force true면 처리 기록이 있어도 연결된 명함이 없는 파일(삭제됨/명함 아님/실패)을 다시 처리해요.
      */
     suspend fun scanNow(force: Boolean = false): ScanSummary
