@@ -60,6 +60,12 @@ data class OcrLine(
     val top: Int = 0,
     val right: Int = 0,
     val bottom: Int = 0,
+    /**
+     * 같은 자리를 다른 인식기가 읽은 다른 후보들(v1.1, 예: 중국어 인식기의 한자 읽기, 한국어·중국어를 합친 읽기).
+     * 파서는 주소 줄을 고를 때만 이 후보를 검증해 써요. 이름·전화·메일 같은 다른 필드는 [text]만 써요.
+     * 비어 있으면 후보가 없는 거예요.
+     */
+    val alternatives: List<String> = emptyList(),
 ) {
     val height: Int get() = (bottom - top).coerceAtLeast(0)
     val width: Int get() = (right - left).coerceAtLeast(0)

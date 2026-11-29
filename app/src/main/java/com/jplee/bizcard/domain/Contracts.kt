@@ -161,6 +161,14 @@ interface CardParser {
      * 기본 구현은 아무것도 바꾸지 않아요.
      */
     fun refine(existing: ParsedCardFields, rawText: String): ParsedCardFields = existing
+
+    /**
+     * 한국어 인식 결과([result])와 그 파싱 결과([parsed])를 보고, 다른 인식기(한자를 읽는 중국어 인식기)의
+     * 후보를 더 받으면 도움이 될지 알려 줘요(v1.1). 예: 주소를 못 찾았는데 번지 숫자가 있는 주소 같은 줄이 있을 때.
+     * true면 scan이 다른 인식기로 한 번 더 읽어 [OcrLine.alternatives]를 채운 뒤 다시 [parse]해요.
+     * 한글 주소가 정상으로 잡힌 명함은 false여야 해요(속도). 기본 구현은 false예요.
+     */
+    fun wantsAlternativeReadings(result: OcrResult, parsed: ParsedCardFields): Boolean = false
 }
 
 /** 명함 사진 폴더 접근 (담당: scan) */
