@@ -62,10 +62,22 @@ internal class DefaultCardScanner(
         log = { message, error -> Log.w(TAG, message, error) },
     )
 
+    /** 파서 규칙이 바뀌었을 때 기존 명함을 한 번 정리해요(v1.1). 첫 스캔 전에, 스캔과 겹치지 않게 돌아요. */
+    private val refresher = ExistingCardRefresher(
+        cardRepository = cardRepository,
+        settings = settingsRepository,
+        parser = cardParser,
+        log = { message, error -> if (error == null) Log.i(TAG, message) else Log.w(TAG, message, error) },
+    )
+
     private val runner = CoalescingScanRunner(
         scope = scope,
         onError = { error -> Log.e(TAG, "스캔 실행 실패", error) },
-        block = { force -> controller.performScan(force) },
+        block = { force ->
+            // 스캔 잠금 안에서 돌아서 정리와 스캔이 동시에 돌지 않아요. 두 번째 스캔부터는 바로 돌아와요.
+            refresher.runOnce()
+            controller.performScan(force)
+        },
     )
 
     override val state: StateFlow<ScanState> = controller.state
@@ -81,6 +93,8 @@ internal class DefaultCardScanner(
     }
 
     override suspend fun reprocess(cardId: Long): Boolean = withContext(Dispatchers.IO) {
+        // 앱을 켜자마자 다시 인식하면 기존 명함 정리와 같은 명함을 동시에 고칠 수 있어, 정리가 끝난 뒤에 해요.
+        refresher.runOnce()
         processor.reprocess(cardId)
     }
 

@@ -98,6 +98,11 @@ internal class FakeCardRepository : CardRepository {
     var failUpdateOcr = false
     var failRecordStatus: ImportStatus? = null
     val updateCardCalls = mutableListOf<BusinessCard>()
+    /** updateOcrFields 호출 기록(명함 id) */
+    val updateOcrCalls = mutableListOf<Long>()
+    /** 이 id의 updateOcrFields·getCard는 실패해요(명함 하나의 저장 실패 재현용). */
+    val failUpdateOcrIds = mutableSetOf<Long>()
+    val failGetCardIds = mutableSetOf<Long>()
     private var nextId = 1L
 
     override fun observeCards(query: String, sortOrder: SortOrder): Flow<List<BusinessCard>> =
@@ -105,7 +110,10 @@ internal class FakeCardRepository : CardRepository {
 
     override fun observeCard(id: Long): Flow<BusinessCard?> = flowOf(cards[id])
 
-    override suspend fun getCard(id: Long): BusinessCard? = cards[id]
+    override suspend fun getCard(id: Long): BusinessCard? {
+        if (id in failGetCardIds) throw IllegalStateException("DB 읽기 오류")
+        return cards[id]
+    }
 
     override suspend fun insertCard(card: BusinessCard): Long {
         val id = nextId++
@@ -149,7 +157,8 @@ internal class FakeCardRepository : CardRepository {
         imagePath: String?,
         updatedAt: Long,
     ) {
-        if (failUpdateOcr) throw IllegalStateException("DB 오류")
+        if (failUpdateOcr || id in failUpdateOcrIds) throw IllegalStateException("DB 오류")
+        updateOcrCalls += id
         val card = cards[id] ?: return
         cards[id] = card.copy(
             name = fields.name, company = fields.company, department = fields.department,
@@ -181,11 +190,19 @@ internal class FakeCardRepository : CardRepository {
     }
 }
 
-internal class FakeSettingsRepository(folderUri: String? = null) : SettingsRepository {
-    private val state = MutableStateFlow(AppSettings(folderUri = folderUri))
+internal class FakeSettingsRepository(folderUri: String? = null, parserVersion: Int = 0) : SettingsRepository {
+    private val state = MutableStateFlow(AppSettings(folderUri = folderUri, parserVersion = parserVersion))
     var currentError: (() -> Throwable)? = null
     var saveError: (() -> Throwable)? = null
     val savedFolders = mutableListOf<String?>()
+    val savedParserVersions = mutableListOf<Int>()
+    var parserVersionSaveError: (() -> Throwable)? = null
+
+    override suspend fun setParserVersion(version: Int) {
+        parserVersionSaveError?.let { throw it() }
+        savedParserVersions += version
+        state.value = state.value.copy(parserVersion = version)
+    }
 
     override val settings: Flow<AppSettings> = state
 

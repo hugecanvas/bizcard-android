@@ -50,11 +50,55 @@ class DataStoreSettingsRepositoryTest {
             SettingsKeys.FOLDER_URI to "content://example/tree/cards",
             SettingsKeys.SORT_ORDER to "RECENT",
             SettingsKeys.LAST_SCAN_AT to 1_234L,
+            SettingsKeys.PARSER_VERSION to 2,
         )
         assertEquals(
-            AppSettings(folderUri = "content://example/tree/cards", sortOrder = SortOrder.RECENT, lastScanAt = 1_234L),
+            AppSettings(
+                folderUri = "content://example/tree/cards",
+                sortOrder = SortOrder.RECENT,
+                lastScanAt = 1_234L,
+                parserVersion = 2,
+            ),
             SettingsKeys.toSettings(prefs),
         )
+    }
+
+    @Test
+    fun toSettings_parserVersionDefaultsToZeroAndReadsSavedValue() {
+        // 1.0.0에서 올린 설정에는 키가 없어요 → 0(아직 한 번도 정리하지 않음)
+        assertEquals(0, SettingsKeys.toSettings(preferencesOf()).parserVersion)
+        assertEquals(3, SettingsKeys.toSettings(preferencesOf(SettingsKeys.PARSER_VERSION to 3)).parserVersion)
+        // 깨진 음수 값은 0으로 읽어요.
+        assertEquals(0, SettingsKeys.toSettings(preferencesOf(SettingsKeys.PARSER_VERSION to -2)).parserVersion)
+    }
+
+    @Test
+    fun repository_savesParserVersionWithoutTouchingOtherSettings() = runBlocking {
+        val store = FakePreferencesDataStore()
+        val repo = DataStoreSettingsRepository(store)
+        repo.setFolderUri("content://example/tree/cards")
+        repo.setLastScanAt(5_000L)
+        assertEquals(0, repo.current().parserVersion)
+
+        repo.setParserVersion(2)
+
+        assertEquals(
+            AppSettings(folderUri = "content://example/tree/cards", lastScanAt = 5_000L, parserVersion = 2),
+            repo.current(),
+        )
+        assertEquals(2, store.data.first()[SettingsKeys.PARSER_VERSION])
+        // 설정 Flow에도 바로 나와요.
+        assertEquals(2, repo.settings.first().parserVersion)
+
+        repo.setParserVersion(-1)
+        assertEquals(0, repo.current().parserVersion)
+    }
+
+    @Test
+    fun repository_readErrorGivesParserVersionZero() = runBlocking {
+        // 읽기 오류면 기본값(0)이라 다음 정리가 다시 돌아요(refine은 멱등이라 안전해요).
+        val repo = DataStoreSettingsRepository(FailingReadDataStore(IOException("가상 읽기 오류")))
+        assertEquals(0, repo.current().parserVersion)
     }
 
     @Test
