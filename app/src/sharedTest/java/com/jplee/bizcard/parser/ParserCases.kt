@@ -108,6 +108,8 @@ object ParserCases {
     val REGEX_HOLDER_CLASSES: List<String> = listOf(
         "com.jplee.bizcard.parser.KoreanCardParserKt",
         "com.jplee.bizcard.parser.ParserDictionaries",
+        "com.jplee.bizcard.parser.ContactReaderKt",
+        "com.jplee.bizcard.parser.AddressCheck",
     )
 
     /** 기대값과 다른 케이스를 설명 문자열로 돌려줘요. 파싱 중 예외/오류(초기화 실패 포함)도 실패로 담아요. */
