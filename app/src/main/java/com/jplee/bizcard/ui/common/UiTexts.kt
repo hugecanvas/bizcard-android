@@ -30,8 +30,11 @@ object UiTexts {
     fun galleryHint(folderName: String?): String =
         "갤러리 앱에서 명함 사진을 '${folderLabel(folderName)}' 폴더(앨범)로 옮기거나 복사하면 자동으로 등록돼요."
 
-    /** 폴더 선택 화면에서 새 폴더를 만드는 방법 */
-    const val NEW_FOLDER_HINT = "폴더 선택 화면에서 ⋮ 메뉴 → '새 폴더'로 '명함' 폴더를 만들 수 있어요."
+    /**
+     * 폴더 선택 화면에서 새 폴더를 만드는 방법. 시스템 선택기는 기기·버전마다 달라서
+     * (상단 '새 폴더' 버튼, 저장소 루트의 '새 폴더 만들기' 버튼, ⋮ 메뉴 등) 한 가지 경로로 단정하지 않아요.
+     */
+    const val NEW_FOLDER_HINT = "폴더 선택 화면의 '새 폴더' 버튼(또는 ⋮ 메뉴)으로 '명함' 폴더를 만들 수 있어요."
 
     /** 빈 값을 빼고 " · " 로 이어요. 예: "(주)샘플테크 · 팀장" */
     fun joinDot(vararg parts: String): String =

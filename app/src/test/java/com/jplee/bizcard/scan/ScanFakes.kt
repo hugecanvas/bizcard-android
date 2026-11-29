@@ -61,8 +61,11 @@ internal class FakeCardImages : CardImages {
     val deleted = mutableListOf<String>()
     val existing = mutableSetOf<String>()
     val orphanCalls = mutableListOf<Set<String>>()
+    /** 설정하면 save가 이 오류를 던져요 (디코드 실패, 저장 공간 부족 등). */
+    var saveError: (() -> Throwable)? = null
 
     override suspend fun save(sourceUri: String): String {
+        saveError?.let { throw it() }
         val path = "/data/cards/${saved.size + 1}.jpg"
         saved += sourceUri to path
         existing += path
@@ -92,6 +95,7 @@ internal class FakeCardRepository : CardRepository {
     val cards = linkedMapOf<Long, BusinessCard>()
     val imports = linkedMapOf<String, ImportRecord>()
     var failRegister = false
+    var failUpdateOcr = false
     var failRecordStatus: ImportStatus? = null
     val updateCardCalls = mutableListOf<BusinessCard>()
     private var nextId = 1L
@@ -145,6 +149,7 @@ internal class FakeCardRepository : CardRepository {
         imagePath: String?,
         updatedAt: Long,
     ) {
+        if (failUpdateOcr) throw IllegalStateException("DB 오류")
         val card = cards[id] ?: return
         cards[id] = card.copy(
             name = fields.name, company = fields.company, department = fields.department,

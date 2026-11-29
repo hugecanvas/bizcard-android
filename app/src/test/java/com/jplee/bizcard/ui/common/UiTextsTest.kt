@@ -138,6 +138,16 @@ class UiTextsTest {
         assertTrue(UiTexts.BACKUP_NOTICE.contains("옮겨지지 않아요"))
     }
 
+    @Test
+    fun `새 폴더 안내는 선택기마다 다른 버튼과 메뉴를 모두 가리킨다`() {
+        assertEquals(
+            "폴더 선택 화면의 '새 폴더' 버튼(또는 ⋮ 메뉴)으로 '명함' 폴더를 만들 수 있어요.",
+            UiTexts.NEW_FOLDER_HINT,
+        )
+        // 예전 문구처럼 ⋮ 메뉴만 유일한 경로로 안내하지 않아요(API 37 DocumentsUI는 상단 버튼).
+        assertFalse(UiTexts.NEW_FOLDER_HINT.contains("⋮ 메뉴 →"))
+    }
+
     private fun record(
         uri: String,
         status: ImportStatus = ImportStatus.NOT_A_CARD,

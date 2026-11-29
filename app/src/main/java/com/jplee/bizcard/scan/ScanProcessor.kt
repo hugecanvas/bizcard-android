@@ -29,6 +29,11 @@ internal data class ScanCandidate(
 internal data class ScanPlan(
     val totalFiles: Int,
     val toProcess: List<ScanCandidate>,
+    /**
+     * [toProcess] 중 처리 기록이 이미 FAILED인 파일의 키. 이 파일이 다시 실패하면
+     * [ScanSummary.failed]에 세지 않아요(같은 깨진 파일 때문에 알림이 반복되지 않게).
+     */
+    val previouslyFailedKeys: Set<String> = emptySet(),
 ) {
     val skipped: Int get() = totalFiles - toProcess.size
 }
@@ -71,26 +76,36 @@ internal class ScanProcessor(
 
     /**
      * 처리 기록을 보고 실제로 처리할 파일만 골라요. 기록 조회가 실패한 파일은 처리 대상에 넣어요
-     * (등록은 같은 sourceUri 명함을 재사용하므로 중복되지 않아요).
+     * (등록은 같은 sourceUri 명함을 재사용하므로 중복되지 않아요). 이전 상태를 모르므로 그 파일이 실패하면 새 실패로 세요.
      */
     suspend fun plan(files: List<ScanCandidate>, force: Boolean): ScanPlan {
         val timestamp = now()
-        val toProcess = files.filter { file ->
+        val toProcess = mutableListOf<ScanCandidate>()
+        val previouslyFailed = mutableSetOf<String>()
+        for (file in files) {
             currentCoroutineContext().ensureActive()
             try {
-                shouldProcess(file, force, timestamp)
+                val record = cardRepository.findImport(file.key)
+                if (shouldProcess(record, file, force, timestamp)) {
+                    toProcess += file
+                    if (record?.status == ImportStatus.FAILED) previouslyFailed += file.key
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 log("처리 기록 확인 실패: ${file.name}", e)
-                true
+                toProcess += file
             }
         }
-        return ScanPlan(totalFiles = files.size, toProcess = toProcess)
+        return ScanPlan(totalFiles = files.size, toProcess = toProcess, previouslyFailedKeys = previouslyFailed)
     }
 
-    private suspend fun shouldProcess(file: ScanCandidate, force: Boolean, timestamp: Long): Boolean {
-        val record = cardRepository.findImport(file.key)
+    private suspend fun shouldProcess(
+        record: ImportRecord?,
+        file: ScanCandidate,
+        force: Boolean,
+        timestamp: Long,
+    ): Boolean {
         return when (ScanRules.decide(record, force, file.lastModified, file.size, timestamp)) {
             ScanRules.Decision.PROCESS -> true
             ScanRules.Decision.SKIP -> false
@@ -101,6 +116,8 @@ internal class ScanProcessor(
 
     /**
      * 계획의 파일을 순서대로 처리해요. 한 파일이 실패해도 다음 파일을 계속 처리해요.
+     * 실패는 모두 FAILED로 기록하지만(importedAt 갱신, 재시도 정책 그대로), 요약의 failed에는
+     * 이번 스캔에서 새로 실패한 파일만 세요([ScanPlan.previouslyFailedKeys]는 빼요).
      * @param onProgress (처리한 수, 처리할 전체 수) — 전체 수는 실제로 처리할 파일 수예요.
      */
     suspend fun process(
@@ -116,7 +133,7 @@ internal class ScanProcessor(
             when (processFile(file)) {
                 Outcome.IMPORTED -> imported++
                 Outcome.NOT_A_CARD -> notCard++
-                Outcome.FAILED -> failed++
+                Outcome.FAILED -> if (file.key !in plan.previouslyFailedKeys) failed++
             }
             onProgress(index + 1, total)
         }
@@ -233,24 +250,33 @@ internal class ScanProcessor(
      * 명함 하나를 다시 인식해요.
      * - 현재 폴더에서 원본에 접근할 수 있으면 원본(등록 때와 같은 해상도)으로, 아니면(또는 원본 인식이 실패하면) 사본으로 OCR해요.
      * - OCR이 값을 찾은 필드만 바꾸고 빈 필드는 기존 값을 유지해 updateOcrFields로 저장해요(메모·즐겨찾기 보존).
+     * - 사본이 없는데(imagePath가 없거나 그 파일이 없음) 원본으로 인식했으면 원본으로 새 사본을 만들어 imagePath로 함께 저장해요.
+     *   사본을 만들지 못해도 인식 결과는 저장하고 로그만 남겨요. 사본이 있으면 기존 경로를 그대로 둬요.
      * - 인식 결과가 "명함 아님"이면 아무것도 바꾸지 않고 false예요. Error를 포함한 모든 실패는 false예요(취소 제외).
      */
     suspend fun reprocess(cardId: Long): Boolean {
         return try {
             val card = cardRepository.getCard(cardId) ?: return false
-            val sources = mutableListOf<String>()
-            card.sourceUri?.takeIf { it.isNotBlank() }?.let { key -> originalOrNull(key)?.let { sources += it } }
-            card.imagePath?.takeIf { it.isNotBlank() }?.let { path -> images.fileUriOf(path)?.let { sources += it } }
-            val ocr = recognizeFirst(sources, cardId) ?: return false
+            val originalUri = card.sourceUri?.takeIf { it.isNotBlank() }?.let { originalOrNull(it) }
+            val copyUri = card.imagePath?.takeIf { it.isNotBlank() }?.let { images.fileUriOf(it) }
+            val ocr = recognizeFirst(listOfNotNull(originalUri, copyUri), cardId) ?: return false
             val parsed = cardParser.parse(ocr)
             if (ScanRules.isNotACard(ocr.text, ScanRules.normalized(parsed))) return false
-            cardRepository.updateOcrFields(
-                id = card.id,
-                fields = ScanRules.mergeOcrFields(card, parsed),
-                rawText = ocr.text,
-                imagePath = card.imagePath,
-                updatedAt = now(),
-            )
+            // 사본이 없으면 원본만 시도했으므로, 여기까지 왔다면 원본으로 인식한 거예요.
+            val restoredPath = if (copyUri == null && originalUri != null) restoreCopy(originalUri, cardId) else null
+            try {
+                cardRepository.updateOcrFields(
+                    id = card.id,
+                    fields = ScanRules.mergeOcrFields(card, parsed),
+                    rawText = ocr.text,
+                    imagePath = restoredPath ?: card.imagePath,
+                    updatedAt = now(),
+                )
+            } catch (e: Throwable) {
+                // 취소 시점에는 저장이 끝났을 수도 있어 사본을 남겨요(남으면 고아 정리에서 지워요).
+                if (e !is CancellationException) restoredPath?.let(images::delete)
+                throw e
+            }
             true
         } catch (e: CancellationException) {
             throw e
@@ -266,6 +292,16 @@ internal class ScanProcessor(
         throw e
     } catch (e: Throwable) {
         log("원본 접근 확인 실패", e)
+        null
+    }
+
+    /** 원본으로 새 사본을 만들어요. 실패하면 null을 돌려주고 로그만 남겨요(다시 인식 결과는 저장해요). */
+    private suspend fun restoreCopy(originalUri: String, cardId: Long): String? = try {
+        images.save(originalUri)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        log("다시 인식 중 사본 복구 실패(id=$cardId), 인식 결과만 저장해요", e)
         null
     }
 

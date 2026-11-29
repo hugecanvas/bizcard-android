@@ -25,6 +25,7 @@ class ScanProcessorTest {
     private val ocr = FakeOcr()
     private val originals = mutableMapOf<String, String>()
     private var clock = 10_000L
+    private val logs = mutableListOf<String>()
 
     private fun processor(parser: CardParser = SimpleParser) = ScanProcessor(
         cardRepository = repository,
@@ -33,6 +34,7 @@ class ScanProcessorTest {
         recognize = { uri -> ocr.recognize(uri) },
         resolveOriginal = { key -> originals[key] },
         now = { clock },
+        log = { message, _ -> logs += message },
     )
 
     private val processor = processor()
@@ -106,6 +108,65 @@ class ScanProcessorTest {
         val summary = processor.processAll(listOf(done, card, blank, broken), force = false)
 
         assertEquals(ScanSummary(totalFiles = 4, imported = 1, skipped = 1, notCard = 1, failed = 1), summary)
+    }
+
+    // ---------- 실패 건수 (Checker#2 P3-2: 같은 깨진 파일 알림 반복) ----------
+
+    @Test
+    fun `처음 실패는 세고 이미 FAILED였던 파일이 다시 실패하면 세지 않아요`() = runTest {
+        val broken = candidate("primary:Pictures/명함/broken.jpg")
+
+        assertEquals(ScanSummary(totalFiles = 1, failed = 1), processor.processAll(listOf(broken), force = false))
+
+        // 1시간 뒤 일반 스캔: 재시도 정책은 그대로라 다시 처리하지만 알림 건수에는 넣지 않아요.
+        clock += ScanRules.FAILED_RETRY_INTERVAL_MS
+        val plan = processor.plan(listOf(broken), force = false)
+        assertEquals(listOf(broken), plan.toProcess)
+        assertEquals(setOf(broken.key), plan.previouslyFailedKeys)
+        assertEquals(ScanSummary(totalFiles = 1, failed = 0), processor.process(plan))
+        assertEquals(listOf(broken.uri, broken.uri), ocr.calls)
+
+        // 기록은 FAILED로 남고 시도 시각이 갱신돼요(설정의 인식하지 못한 사진 목록에 계속 보여요).
+        val record = repository.imports.getValue(broken.key)
+        assertEquals(ImportStatus.FAILED, record.status)
+        assertEquals(clock, record.importedAt)
+        assertTrue(processor.plan(listOf(broken), force = false).toProcess.isEmpty()) // 다음 재시도는 다시 1시간 뒤
+
+        // 파일이 바뀐 뒤 다시 실패해도, 전체 다시 스캔(강제)에서 다시 실패해도 세지 않아요.
+        val changed = broken.copy(lastModified = broken.lastModified + 1)
+        assertEquals(ScanSummary(totalFiles = 1, failed = 0), processor.processAll(listOf(changed), force = false))
+        assertEquals(ScanSummary(totalFiles = 1, failed = 0), processor.processAll(listOf(broken), force = true))
+        assertEquals(ImportStatus.FAILED, repository.imports.getValue(broken.key).status)
+    }
+
+    @Test
+    fun `같은 스캔에서도 새로 실패한 파일만 세요`() = runTest {
+        val old = candidate("primary:Pictures/명함/old-broken.jpg")
+        assertEquals(Outcome.FAILED, processor.processFile(old))
+        val fresh = candidate("primary:Pictures/명함/new-broken.jpg")
+        val wasNotCard = candidate("primary:Pictures/명함/was-blank.jpg")
+        repository.imports[wasNotCard.key] =
+            ImportRecord(wasNotCard.key, 1_000L, 2_000L, null, ImportStatus.NOT_A_CARD, 1L)
+        val ok = candidate("primary:Pictures/명함/ok.jpg")
+        ocr.texts[ok.uri] = CARD_TEXT
+
+        val summary = processor.processAll(listOf(old, fresh, wasNotCard, ok), force = true)
+
+        // fresh(기록 없음)와 wasNotCard(이전 NOT_A_CARD)는 새 실패, old(이전 FAILED)는 빼요.
+        assertEquals(ScanSummary(totalFiles = 4, imported = 1, failed = 2), summary)
+        listOf(old, fresh, wasNotCard).forEach {
+            assertEquals(it.name, ImportStatus.FAILED, repository.imports.getValue(it.key).status)
+        }
+    }
+
+    @Test
+    fun `이미 FAILED였던 파일이 이번에 등록되면 등록으로 세요`() = runTest {
+        val a = candidate("primary:Pictures/명함/later-ok.jpg")
+        processor.processFile(a)
+        ocr.texts[a.uri] = CARD_TEXT
+
+        assertEquals(ScanSummary(totalFiles = 1, imported = 1), processor.processAll(listOf(a), force = true))
+        assertEquals(ImportStatus.IMPORTED, repository.imports.getValue(a.key).status)
     }
 
     // ---------- 오류 전파 (Checker 실측: 파서 클래스 초기화 실패) ----------
@@ -284,7 +345,11 @@ class ScanProcessorTest {
             recognize = { uri -> ocr.recognize(uri) },
         )
 
-        assertEquals(listOf(a), failing.plan(listOf(a), force = false).toProcess)
+        val plan = failing.plan(listOf(a), force = false)
+        assertEquals(listOf(a), plan.toProcess)
+        // 이전 상태를 모르므로 이번에 실패하면 새 실패로 세요.
+        assertTrue(plan.previouslyFailedKeys.isEmpty())
+        assertEquals(ScanSummary(totalFiles = 1, failed = 1), failing.process(plan))
     }
 
     // ---------- 다시 인식 ----------
@@ -332,7 +397,8 @@ class ScanProcessorTest {
         assertTrue(card.favorite)
         assertEquals(500L, card.createdAt)
         assertEquals(99_000L, card.updatedAt)
-        assertEquals("/data/cards/old.jpg", card.imagePath)
+        assertEquals("/data/cards/old.jpg", card.imagePath) // 사본이 있으면 기존 경로를 그대로 둬요.
+        assertTrue(images.saved.isEmpty())
         assertEquals(key, card.sourceUri)
         assertTrue(repository.updateCardCalls.isEmpty()) // 전체 행 덮어쓰기를 쓰지 않아요.
     }
@@ -358,6 +424,99 @@ class ScanProcessorTest {
 
         assertTrue(processor.reprocess(id))
         assertEquals(listOf(originalUri, "file:///data/cards/old.jpg"), ocr.calls)
+        assertTrue(images.saved.isEmpty()) // 사본으로 인식했으면 사본을 새로 만들지 않아요.
+        assertEquals("/data/cards/old.jpg", repository.cards.getValue(id).imagePath)
+    }
+
+    // ---------- 다시 인식 사본 복구 (Checker#2 P3-1) ----------
+
+    @Test
+    fun `사본 파일이 없는데 원본으로 다시 인식하면 원본으로 새 사본을 만들어 경로를 저장해요`() = runTest {
+        val key = DocumentKeys.documentKey(TEST_AUTHORITY, "primary:Pictures/명함/a.jpg")
+        val originalUri = "content://$TEST_AUTHORITY/tree/x/document/y"
+        originals[key] = originalUri
+        val id = storedCard(key = key)
+        images.existing -= "/data/cards/old.jpg" // 사본 파일이 지워짐
+        ocr.texts[originalUri] = CARD_TEXT
+        clock = 99_000L
+
+        assertTrue(processor.reprocess(id))
+
+        assertEquals(listOf(originalUri), ocr.calls)
+        assertEquals(listOf(originalUri to "/data/cards/1.jpg"), images.saved) // 원본으로 사본을 만들어요.
+        val card = repository.cards.getValue(id)
+        assertEquals("/data/cards/1.jpg", card.imagePath)
+        assertEquals("file:///data/cards/1.jpg", images.fileUriOf(card.imagePath!!))
+        assertEquals("김가상", card.name)
+        assertEquals("지난주 미팅", card.memo)
+        assertEquals(99_000L, card.updatedAt)
+        assertTrue(images.deleted.isEmpty())
+    }
+
+    @Test
+    fun `imagePath가 없는 명함도 원본으로 다시 인식하면 사본을 만들어요`() = runTest {
+        val key = DocumentKeys.documentKey(TEST_AUTHORITY, "primary:Pictures/명함/no-copy.jpg")
+        val originalUri = "content://$TEST_AUTHORITY/tree/x/document/no-copy"
+        originals[key] = originalUri
+        val id = repository.insertCard(BusinessCard(name = "옛이름", sourceUri = key, imagePath = null))
+        ocr.texts[originalUri] = CARD_TEXT
+
+        assertTrue(processor.reprocess(id))
+
+        assertEquals(listOf(originalUri to "/data/cards/1.jpg"), images.saved)
+        assertEquals("/data/cards/1.jpg", repository.cards.getValue(id).imagePath)
+    }
+
+    @Test
+    fun `사본을 다시 만들지 못해도 다시 인식 결과는 저장하고 로그를 남겨요`() = runTest {
+        val key = DocumentKeys.documentKey(TEST_AUTHORITY, "primary:Pictures/명함/a.jpg")
+        val originalUri = "content://$TEST_AUTHORITY/tree/x/document/y"
+        originals[key] = originalUri
+        val id = storedCard(key = key)
+        images.existing -= "/data/cards/old.jpg"
+        images.saveError = { java.io.IOException("저장 공간 부족") }
+        ocr.texts[originalUri] = CARD_TEXT
+        clock = 99_000L
+
+        assertTrue(processor.reprocess(id))
+
+        val card = repository.cards.getValue(id)
+        assertEquals("김가상", card.name)
+        assertEquals("010-0000-1234", card.mobile)
+        assertEquals(CARD_TEXT, card.rawText)
+        assertEquals(99_000L, card.updatedAt)
+        assertEquals("/data/cards/old.jpg", card.imagePath) // 새 경로가 없으니 기존 값 그대로
+        assertTrue(logs.any { "사본 복구 실패" in it })
+    }
+
+    @Test
+    fun `사본을 다시 만든 뒤 저장이 실패하면 새 사본을 지우고 false예요`() = runTest {
+        val key = DocumentKeys.documentKey(TEST_AUTHORITY, "primary:Pictures/명함/a.jpg")
+        val originalUri = "content://$TEST_AUTHORITY/tree/x/document/y"
+        originals[key] = originalUri
+        val id = storedCard(key = key)
+        images.existing -= "/data/cards/old.jpg"
+        val before = repository.cards.getValue(id)
+        ocr.texts[originalUri] = CARD_TEXT
+        repository.failUpdateOcr = true
+
+        assertFalse(processor.reprocess(id))
+
+        assertEquals(listOf("/data/cards/1.jpg"), images.deleted)
+        assertEquals(before, repository.cards.getValue(id))
+    }
+
+    @Test
+    fun `사본이 없어도 원본 인식 결과가 명함 아님이면 사본을 만들지 않아요`() = runTest {
+        val key = DocumentKeys.documentKey(TEST_AUTHORITY, "primary:Pictures/명함/a.jpg")
+        val originalUri = "content://$TEST_AUTHORITY/tree/x/document/y"
+        originals[key] = originalUri
+        val id = storedCard(key = key)
+        images.existing -= "/data/cards/old.jpg"
+        ocr.texts[originalUri] = ""
+
+        assertFalse(processor.reprocess(id))
+        assertTrue(images.saved.isEmpty())
     }
 
     @Test
