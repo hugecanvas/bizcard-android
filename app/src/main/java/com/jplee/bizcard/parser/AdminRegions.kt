@@ -40,6 +40,8 @@ internal object AdminRegions {
         /** 낱말 경계를 찾을 때 쓰는 이름(3글자 이상 시도 이름, 모든 시군구·일반구 이름)을 첫 글자로 묶었어요. */
         val namesByFirst: Map<Char, List<String>>,
         val shortAliases: List<String>,
+        /** 일반구가 있는 시(시도, 시 이름) */
+        val citiesWithGu: Set<Pair<Sido, String>>,
         val sigunguCount: Int,
         val oldSigunguCount: Int,
         val guCount: Int,
@@ -74,6 +76,9 @@ internal object AdminRegions {
     /** 시군구·일반구 이름이면 그 이름을 쓰는 모든 곳(중구는 여러 시도에 있어요) */
     fun sigungu(name: String): List<Sigungu> = table.sigunguByName[name].orEmpty()
 
+    /** 일반구가 있는 시인지(성남시, 수원시 …) */
+    fun hasGu(city: Sigungu): Boolean = city.city == null && (city.sido to city.name) in table.citiesWithGu
+
     /** 사전에 있는 이름(시도·시군구·일반구)인지 */
     fun isName(name: String): Boolean = name in table.sidoByName || name in table.sigunguByName
 
@@ -107,9 +112,9 @@ internal object AdminRegions {
      * 이름 바로 뒤가 '로'·'길'이면 도로 이름의 일부라 받지 않아요(남구로, 중구로).
      */
     fun leadingNameLength(text: String, pos: Int): Int {
-        fullNameAt(text, pos).takeIf { it > 0 }?.let { return it }
+        fullNameLength(text, pos).takeIf { it > 0 }?.let { return it }
         for (alias in table.shortAliases) {
-            if (text.startsWith(alias, pos) && fullNameAt(text, pos + alias.length) > 0) return alias.length
+            if (text.startsWith(alias, pos) && fullNameLength(text, pos + alias.length) > 0) return alias.length
         }
         return 0
     }
@@ -124,7 +129,8 @@ internal object AdminRegions {
         return best
     }
 
-    private fun fullNameAt(text: String, pos: Int): Int {
+    /** [text]의 [pos]부터 시작하는 사전 이름의 길이(가장 긴 것, 두 글자 시도 줄임말은 빼요). 없으면 0. */
+    fun fullNameLength(text: String, pos: Int): Int {
         if (pos >= text.length) return 0
         var best = 0
         for (n in table.namesByFirst[text[pos]].orEmpty()) {
@@ -137,7 +143,7 @@ internal object AdminRegions {
     }
 
     private fun load(): Table {
-        val empty = Table(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyList(), 0, 0, 0, "")
+        val empty = Table(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyList(), emptySet(), 0, 0, 0, "")
         val stream = try {
             AdminRegions::class.java.getResourceAsStream(RESOURCE)
         } catch (e: Exception) {
@@ -201,6 +207,7 @@ internal object AdminRegions {
             sigunguByName = sigungu,
             namesByFirst = names.groupBy { it[0] },
             shortAliases = sidoByName.keys.filter { it.length == 2 },
+            citiesWithGu = sigungu.values.flatten().mapNotNull { gu -> gu.city?.let { gu.sido to it } }.toSet(),
             sigunguCount = current,
             oldSigunguCount = old,
             guCount = gu,

@@ -8,7 +8,7 @@ import org.junit.Test
 class HanjaHangulTest {
 
     @Test fun tableLoadsFromResources() {
-        assertTrue("독음표 글자 수: ${HanjaHangul.entryCount}", HanjaHangul.entryCount >= 11000)
+        assertTrue("독음표 글자 수: ${HanjaHangul.entryCount}", HanjaHangul.entryCount >= 11500)
         assertTrue("원본: ${HanjaHangul.source}", HanjaHangul.source.startsWith("Unicode Unihan 18.0.0"))
     }
 
@@ -41,6 +41,21 @@ class HanjaHangulTest {
         // 간체·이체자는 번체자 독음을 빌려요.
         assertEquals('구', HanjaHangul.reading('区'))
         assertEquals('역', HanjaHangul.reading('驿'))
+        // 간체자가 한국에서 드물게 쓰는 다른 한자와 모양이 같으면 한국에서 쓰는 글자의 독음이 먼저예요. 원래 독음도 남아요.
+        assertEquals(listOf('광', '엄'), HanjaHangul.readings('广'))
+        assertEquals(listOf('잠', '천'), HanjaHangul.readings('蚕'))
+        assertEquals('녕', HanjaHangul.reading('宁'))
+        assertEquals('로', HanjaHangul.reading('芦'))
+        assertEquals('체', HanjaHangul.reading('体'))
+        // 한국에서 널리 쓰는 글자는 그대로예요.
+        assertEquals('리', HanjaHangul.reading('里'))
+        assertEquals('침', HanjaHangul.reading('沈'))
+        assertEquals('간', HanjaHangul.reading('干'))
+        assertEquals('욱', HanjaHangul.reading('郁'))
+        // 이체자 관계를 여러 번 따라가야 찾는 글자(镇 → 鎮 → 鎭)와 일본 신자체
+        assertEquals('진', HanjaHangul.reading('镇'))
+        assertEquals('향', HanjaHangul.reading('乡'))
+        assertEquals('락', HanjaHangul.reading('楽'))
         assertEquals(null, HanjaHangul.reading('가'))
     }
 

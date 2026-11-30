@@ -16,8 +16,11 @@ private val areaName = Regex("""[가-힣][가-힣0-9]*(?:동|읍|면|리|가)"""
 /** 번지·건물번호(23, 123-45, 산12, 12번지) */
 private val lotNumber = Regex("""(?:산)?[0-9]{1,4}(?:-[0-9]{1,4})?(?:번지)?""")
 
-/** 줄 첫머리 우편번호((12345), 우)12345) */
-private val postalCode = Regex("""\(?(?:우\)?)?[0-9]{5}\)?""")
+/** 도로·동 이름 뒤에 띄어 쓴 번호(테헤란로 8길, 을지로 2가, 중앙로 123번길, 한강대로 5가길) */
+private val streetBranch = Regex("""[0-9]{1,4}(?:번|[가나다라마바사아자차카타파하])?길|[0-9]{1,2}가""")
+
+/** 줄 첫머리 우편번호((12345), 우)12345, 옛 여섯 자리 135-080) */
+private val postalCode = Regex("""\(?(?:우\)?)?(?:[0-9]{5}|[0-9]{3}-[0-9]{3})\)?""")
 
 /** 도로·동 이름에 붙은 번지(한강대로23 → 한강대로 | 23, 역삼동123-45 → 역삼동 | 123-45) */
 private val streetThenNumber = Regex("""([가-힣0-9○·]*[가-힣○](?:로|길|동|리|가))([0-9]+(?:-[0-9]+)?[,.]?)""")
@@ -31,12 +34,15 @@ private val latinDigitMix = Regex("""(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*[0-9
  * 행정구역 사전([AdminRegions])으로 시도·시군구를 검증해서 점수를 매기고, 기준을 넘는 가장 좋은 후보만 주소로 써요.
  *
  * 원칙: 틀린 시도·시군구를 저장하는 것이 빈칸보다 나빠요. 그래서
- * - 시도·시군구는 사전에 있는 이름으로만 내보내요. 한 글자만 다른 오인식(서량특별시, 경최도)은 끝말이 같고
- *   앞뒤 시도·시군구와 짝이 맞는 사전 이름이 하나뿐일 때만 바로잡아요. 더 다르면 그 토큰을 버려요.
+ * - 시도·시군구는 사전에 있는 이름으로만 내보내요. 한자로 읽은 이름은 독음이 아니라 공식 한자 표기([RegionHanja])와 비교해요.
+ *   독음만 같으면 다른 곳일 수 있어요(九路區는 구로구(九老區)가 아니라 종로구(鍾路區)를 잘못 읽은 것).
+ * - 한 글자만 다른 오인식(서량특별시, 경최도, 工寧市 → 보령시)은 끝말이 같고 앞뒤 시도·시군구와 짝이 맞는 사전 이름이
+ *   하나뿐일 때만 바로잡아요. 한자로 읽었으면 한자끼리 비교해서 한 글자만 다른 이름을 찾아요. 더 다르면 그 토큰을 버려요.
  *   단, 버린 시도 자리 바로 뒤의 시군구가 사전에 정확히 있고 끝말이 같은 시도가 하나뿐이면 그 시도로 채워요(대로특별시 용산구 → 서울특별시 용산구).
  * - 시도·시군구 짝이 맞지 않으면(부산광역시 강남구, 수원시 분당구) 그 후보를 버려요.
  * - 시도·시군구 앞의 쓰레기 토큰은 버려요. 첫 토큰이 시도 줄임말로 시작하는 쓰레기(서울페라, 서울B과)는 그 시도 정식 이름만 남겨요(D4).
- * - 시군구 뒤에서 도로·동·번지 사이에 쓰레기가 끼면(도로 이름이 깨짐) 후보를 버려요.
+ * - 시군구 뒤에서 도로·동·번지 사이에 쓰레기가 끼면(도로 이름이 깨짐) 후보를 버려요. 시군구 뒤의 모르는 '…도·시·군'이나
+ *   일반구가 없는 곳의 '…구'도 쓰레기로 봐요(지명이 잘못 나뉜 것일 수 있어요).
  * - 도로·동 이름과 번지가 있어야 하고, 시군구가 있거나 시도가 사전과 맞아야 해요.
  * 도로·동 이름은 사전이 없어 검증하지 못해요(구조만 봐요).
  */
@@ -75,10 +81,25 @@ internal object AddressReading {
         return best
     }
 
+    /** 주소 낱말. [text]는 한글로 읽은 값, [src]는 인식기가 읽은 글자(한자가 섞일 수 있어요). 길이가 같아요. */
+    private class Token(val text: String, val src: String) {
+
+        val hasHanja: Boolean get() = HanjaHangul.containsHanja(src)
+
+        fun trimmed(): Token {
+            val start = text.length - text.trimStart { it in PUNCTUATION }.length
+            val trimmed = trimPunct(text)
+            return Token(trimmed, if (src.length == text.length) src.substring(start, start + trimmed.length) else trimmed)
+        }
+
+        /** 앞 [n]글자와 나머지로 나눠요. */
+        fun splitAt(n: Int): List<Token> = listOf(Token(text.take(n), src.take(n)), Token(text.drop(n), src.drop(n)))
+    }
+
     /** 후보 하나를 검증해요. 주소로 쓸 수 없으면 null. */
     fun evaluate(source: String): Reading? {
         val text = normalizeSpaces(source).trim().replaceFirst(addressLabel, "")
-        val tokens = tokens(text)
+        val tokens = readTokens(text)
         if (tokens.isEmpty()) return null
         return Evaluation(tokens).run()
     }
@@ -90,19 +111,22 @@ internal object AddressReading {
     /**
      * 한자를 한글로 바꾸고, 붙어 있는 행정 단위·도로·번지를 띄운 토큰 목록(D3).
      * - 사전 이름(시도·시군구·일반구)이 조각 첫머리에 있으면 그 이름에서 끊어요(서울특별시용산구 → 서울특별시 | 용산구, 九里市 → 구리시).
-     * - 한자 행정 단위(市·區·洞·路 …)가 낱말 끝에 있고 뒤에 글자·숫자가 붙으면 끊어요(漢江大路23 → 한강대로 | 23).
-     *   조각 첫 글자인 행정 단위 한자는 지명 첫 글자라 끊지 않아요(道林洞 → 도림동).
+     *   시도 줄임말 뒤에 사전 이름이 이어지면 거기서도 끊어요. 두음법칙을 적용해야 사전 이름이 되는 경우도 봐요(京畿利川市 → 경기 | 이천시).
+     * - 한자 행정 단위(市·區·洞·路 …)가 지명을 끝내고 뒤에 글자·숫자가 붙으면 끊어요(漢江大路23 → 한강대로 | 23).
+     *   지명 가운데 있는 단위(新道林洞, 踏十里洞)와 도로 이름에 이어지는 번호(乙支路2街)는 끊지 않아요([HanjaHangul.isUnitBoundary]).
      *   한글 뒤에 한자가 붙은 꼴(서울特別市, 한누리大路)은 한국어·중국어를 섞은 읽기에서 한 낱말인 경우가 많아 사전 이름일 때만 끊어요.
      * - 사전 이름으로 끝나는 조각은 그 앞에서 끊어요(경기광주시 → 경기 | 광주시). 도로·동 뒤 번지는 띄워요(○○로7 → ○○로 | 7).
-     * - 새 낱말 첫머리가 된 한자에는 두음법칙을 적용해요.
+     * - 조각마다 따로 읽어서, 새 낱말 첫머리가 된 한자에는 두음법칙을 적용해요.
      */
-    fun tokens(text: String): List<String> {
+    fun tokens(text: String): List<String> = readTokens(text).map { it.text }
+
+    private fun readTokens(text: String): List<Token> {
         val src = normalizeSpaces(text).trim()
         if (src.isEmpty()) return emptyList()
         val conv = HanjaHangul.toHangul(src)
         // 독음 변환은 글자 하나를 글자 하나로 바꿔요. 길이가 다르면 경계를 맞출 수 없어 띄어쓰기만 따라요.
-        if (conv.length != src.length) return conv.split(' ').filter(String::isNotEmpty)
-        val result = mutableListOf<String>()
+        if (conv.length != src.length) return conv.split(' ').filter(String::isNotEmpty).map { Token(it, it) }
+        val result = mutableListOf<Token>()
         var i = 0
         while (i < src.length) {
             if (src[i] == ' ') {
@@ -117,58 +141,102 @@ internal object AddressReading {
         return result
     }
 
-    private fun splitChunk(src: String, conv: String): List<String> {
-        val cuts = mutableListOf<Int>()
+    private fun splitChunk(src: String, conv: String): List<Token> {
+        val pieces = mutableListOf<String>()
         var start = 0
         var pos = 0
-        while (pos < conv.length) {
-            if (pos == start) {
-                val m = AdminRegions.leadingNameLength(conv, pos)
-                if (m > 0) {
-                    pos += m
-                    if (pos < conv.length) {
-                        cuts += pos
-                        start = pos
-                    }
-                    continue
-                }
-            }
-            val c = src[pos]
-            val next = src.getOrNull(pos + 1)
-            val cut = next != null && pos > start && (
-                c == ':' && next.isLetterOrDigit() ||
-                    HanjaHangul.isHanja(c) && c in HanjaHangul.ADMIN_UNITS && next.isLetterOrDigit()
-                )
-            pos++
+        while (pos < src.length) {
+            val name = if (pos == start) leadingName(src, conv, pos) else 0
+            pos += maxOf(name, 1)
+            if (pos >= src.length) break
+            val cut = name > 0 || HanjaHangul.isUnitBoundary(src, pos, start) ||
+                src[pos - 1] == ':' && pos - 1 > start && src[pos].isLetterOrDigit()
             if (cut) {
-                cuts += pos
+                pieces += src.substring(start, pos)
                 start = pos
             }
         }
-        val chars = conv.toCharArray()
-        for (p in cuts) {
-            val c = src[p]
-            if (!HanjaHangul.isHanja(c)) continue
-            val endsRun = p + 1 >= src.length || !HanjaHangul.isHanja(src[p + 1])
-            if (!(c in HanjaHangul.ADMIN_UNITS && endsRun)) chars[p] = HanjaHangul.initialSound(chars[p])
-        }
-        val pieces = mutableListOf<String>()
-        var from = 0
-        for (p in cuts + chars.size) {
-            if (p > from) pieces += String(chars, from, p - from)
-            from = p
-        }
-        return pieces.flatMap(::splitTrailingName).flatMap(::splitTrailingNumber)
+        pieces += src.substring(start)
+        return pieces.map { Token(HanjaHangul.toHangul(it), it) }.flatMap(::splitTrailingName).flatMap(::splitTrailingNumber)
     }
 
-    private fun splitTrailingName(piece: String): List<String> {
-        val n = AdminRegions.trailingNameLength(piece)
-        return if (n > 0) listOf(piece.dropLast(n), piece.takeLast(n)) else listOf(piece)
+    /** [pos]에서 시작하는 사전 이름, 또는 바로 뒤에 사전 이름이 오는 시도 줄임말의 길이. 없으면 0. */
+    private fun leadingName(src: String, conv: String, pos: Int): Int {
+        nameLength(src, conv, pos).takeIf { it > 0 }?.let { return it }
+        return AdminRegions.shortAliases.firstOrNull { conv.startsWith(it, pos) && nameLength(src, conv, pos + it.length) > 0 }?.length ?: 0
     }
 
-    private fun splitTrailingNumber(piece: String): List<String> {
-        val m = streetThenNumber.matchEntire(piece) ?: return listOf(piece)
-        return listOf(m.groupValues[1], m.groupValues[2])
+    /**
+     * [pos]에서 시작하는 사전 이름의 길이(없으면 0). 낱말 첫머리로 보고 두음법칙을 적용해 찾아요.
+     * 두 글자 이름(동구, 중구 …)은 끝 한자가 행정 단위일 때만 받아요(東九陵路 → 동구릉로). 관청 이름(中區廳路)은 이름에서 끊지 않아요.
+     */
+    private fun nameLength(src: String, conv: String, pos: Int): Int {
+        if (pos >= src.length) return 0
+        val text = if (HanjaHangul.isHanja(src[pos])) {
+            conv.replaceRange(pos, pos + 1, HanjaHangul.initialSound(conv[pos]).toString())
+        } else {
+            conv
+        }
+        val n = AdminRegions.fullNameLength(text, pos)
+        if (n == 0 || src.getOrNull(pos + n)?.let { it in HanjaHangul.OFFICE } == true) return 0
+        val last = src[pos + n - 1]
+        return if (n == 2 && HanjaHangul.isHanja(last) && last !in "市郡區区") 0 else n
+    }
+
+    /** 앞에 한 글자만 남으면 나누지 않아요. 더 긴 이름의 오인식일 수 있어요(量楊州市는 양주시가 아니라 남양주시). */
+    private fun splitTrailingName(piece: Token): List<Token> {
+        val n = AdminRegions.trailingNameLength(piece.text)
+        return if (n > 0 && piece.text.length - n >= 2) piece.splitAt(piece.text.length - n) else listOf(piece)
+    }
+
+    private fun splitTrailingNumber(piece: Token): List<Token> {
+        val m = streetThenNumber.matchEntire(piece.text) ?: return listOf(piece)
+        return piece.splitAt(m.groupValues[1].length)
+    }
+
+    /** 토큰과 꼭 맞는 시도 이름(정식·줄임말·옛 이름). 한자로 읽었으면 한자 표기까지 같아야 해요. */
+    private fun sidoName(t: Token): String? =
+        exactName(t, RegionHanja.sidoNames, RegionHanja::sidoForms) { AdminRegions.sido(it) != null }
+
+    /** 토큰과 꼭 맞는 시군구·일반구 이름. 한자로 읽었으면 한자 표기까지 같아야 해요. */
+    private fun sigunguName(t: Token): String? =
+        exactName(t, RegionHanja.sigunguNames, RegionHanja::sigunguForms) { AdminRegions.sigungu(it).isNotEmpty() }
+
+    private fun exactName(t: Token, names: Set<String>, forms: (String) -> List<String>, known: (String) -> Boolean): String? {
+        if (!t.hasHanja) return t.text.takeIf(known)
+        names.firstOrNull { n -> known(n) && forms(n).any { RegionHanja.difference(t.src, it, n) == 0 } }?.let { return it }
+        // 한자 표기를 모르는 이름(만세구)은 독음으로만 비교해요.
+        return t.text.takeIf { known(it) && forms(it).isEmpty() }
+    }
+
+    /** 토큰과 한 글자만 다른 시도 이름(오인식 바로잡기 후보) */
+    private fun nearSidoNames(t: Token): List<String> =
+        if (t.hasHanja) {
+            RegionHanja.sidoNames.filter { n -> AdminRegions.sido(n) != null && RegionHanja.sidoForms(n).any { isNear(t, it, n) } }
+        } else {
+            AdminRegions.oneOffNames(t.text).filter { AdminRegions.sido(it) != null }
+        }
+
+    /** 토큰과 한 글자만 다른 시군구·일반구 이름(오인식 바로잡기 후보) */
+    private fun nearSigunguNames(t: Token): List<String> =
+        if (t.hasHanja) {
+            RegionHanja.sigunguNames.filter { n ->
+                AdminRegions.sigungu(n).isNotEmpty() && RegionHanja.sigunguForms(n).any { isNear(t, it, n) }
+            }
+        } else {
+            AdminRegions.oneOffNames(t.text).filter { AdminRegions.sigungu(it).isNotEmpty() }
+        }
+
+    /**
+     * 한자로 읽은 토큰이 한자 표기와 꼭 한 자리만 다른지. 앞부분이 두 글자 이상이고, 다른 자리가 앞부분에 있어야 해요
+     * (한 글자 앞부분은 한 글자만 달라도 다른 이름이에요: 重區는 중구·남구 어느 쪽인지 몰라요).
+     * 특별시·광역시처럼 끝말이 긴 시도 이름은 끝말에서 한 자리가 달라도 받아요(釜山廣城市 → 부산광역시).
+     */
+    private fun isNear(t: Token, form: String, name: String): Boolean {
+        val suffix = AdminRegions.suffixOf(name)?.length ?: return false
+        val prefix = name.length - suffix
+        val at = RegionHanja.onlyDifference(t.src, form, name) ?: return false
+        return prefix >= 2 && (at < prefix || suffix >= 3)
     }
 
     /**
@@ -192,7 +260,9 @@ internal object AddressReading {
         }
     }
 
-    internal fun trimPunct(token: String): String = token.trim { it in "()[],.:'" }
+    private const val PUNCTUATION = "()[],.:'"
+
+    internal fun trimPunct(token: String): String = token.trim { it in PUNCTUATION }
 
     private enum class Phase { LEAD, REGION, STREET, EXTRA }
 
@@ -200,13 +270,16 @@ internal object AddressReading {
         class Matched(val output: String) : Region()
         object Dropped : Region()
         object Conflict : Region()
+
+        /** 앞 시도 줄임말에 이어 붙인 끝말(釜山 廣域市) */
+        object Joined : Region()
     }
 
     /** 한 글자 바로잡기 후보: 시군구(refs) 또는 시도(sido, 서울시 같은 '시' 줄임말) */
     private class Choice(val name: String, val sido: AdminRegions.Sido?, val refs: List<AdminRegions.Sigungu>)
 
     /** 토큰을 앞에서부터 시도 → 시군구(→ 일반구) → 도로·동 → 번지 → 건물·층 순서로 읽어요. */
-    private class Evaluation(private val tokens: List<String>) {
+    private class Evaluation(private val tokens: List<Token>) {
         private val out = mutableListOf<String>()
         private var score = 0
         private var sido: AdminRegions.Sido? = null
@@ -219,20 +292,24 @@ internal object AddressReading {
         fun run(): Reading? {
             var phase = Phase.LEAD
             var numbered = false
-            if (postalCode.matches(tokens[0])) {
-                out += tokens[0]
-                firstContent = 1
+            // 줄 첫머리의 우편번호 표시(〒, 우)는 버리고 번호는 그대로 둬요.
+            while (firstContent < tokens.size) {
+                val t = tokens[firstContent].text.removePrefix("〒")
+                if (postalCode.matches(t)) out += t else if (t.isNotEmpty() && t != "우") break
+                firstContent++
             }
             var k = firstContent
             loop@ while (k < tokens.size) {
-                val raw = tokens[k]
+                val raw = tokens[k].text
+                val token = tokens[k].trimmed()
                 val index = k++
-                val t = trimPunct(raw)
+                val t = token.text
                 if (t.isEmpty()) continue
                 when (phase) {
                     Phase.LEAD, Phase.REGION -> {
-                        when (val r = region(t, index)) {
+                        when (val r = region(token, index)) {
                             is Region.Conflict -> return null
+                            is Region.Joined -> continue@loop
                             is Region.Matched -> {
                                 // 시도·시군구 사이에 낀 쓰레기(서울 B과 용산구)는 버려요.
                                 score -= PENDING_PENALTY * pending
@@ -261,7 +338,9 @@ internal object AddressReading {
                         }
                     }
                     Phase.STREET -> when {
-                        isStreet(t) -> out += raw
+                        isStreet(t) || streetBranch.matches(t) -> out += raw
+                        // 띄어 쓴 산 번지(山 24)
+                        t == "산" && tokens.getOrNull(k)?.let { lotNumber.matches(trimPunct(it.text)) } == true -> out += raw
                         lotNumber.matches(t) -> {
                             out += raw
                             numbered = true
@@ -279,35 +358,50 @@ internal object AddressReading {
             return Reading(out.joinToString(" ").trimEnd(',', '.', ' '), score)
         }
 
-        private fun region(t: String, index: Int): Region? {
-            if (!Dict.containsHangul(t)) return null
+        private fun region(t: Token, index: Int): Region? {
+            if (!Dict.containsHangul(t.text)) return null
+            if (t.text in AdminRegions.SIDO_SUFFIXES) return joinSuffix(t.text)
             if (sido == null && cities.isEmpty()) matchSido(t, index)?.let { return it }
             if (gus.isEmpty()) matchSigungu(t, index)?.let { return it }
             return null
         }
 
-        private fun matchSido(t: String, index: Int): Region? {
+        /** 띄어 쓴 시도 끝말(釜山 廣域市)은 앞 줄임말에 이어요. 그 밖의 끝말만 있는 낱말은 지역 이름으로 보지 않아요(廣域市 → 광주시 X). */
+        private fun joinSuffix(suffix: String): Region {
+            val joined = out.lastOrNull().orEmpty() + suffix
+            if (cities.isNotEmpty() || sido?.names?.contains(joined) != true) return Region.Dropped
+            out[out.lastIndex] = joined
+            return Region.Joined
+        }
+
+        private fun matchSido(t: Token, index: Int): Region? {
             val next = exactSigunguAt(index + 1)
-            AdminRegions.sido(t)?.let { s ->
+            val isSigungu = sigunguName(t) != null
+            sidoName(t)?.let { name ->
+                val s = AdminRegions.sido(name) ?: return null
                 // 광주시처럼 시군구 이름이기도 한데 다음 시군구와 짝이 안 맞으면 시군구로 봐요(경기도 광주시는 아래에서).
-                if (AdminRegions.sigungu(t).isNotEmpty() && next.isNotEmpty() && next.none { it.sido === s }) return null
+                if (isSigungu && next.isNotEmpty() && next.none { it.sido === s }) return null
                 setSido(s, EXACT_POINTS, verified = true)
-                return Region.Matched(t)
+                return Region.Matched(name)
             }
+            // 廣州市는 광주광역시(光州)와 독음이 같지만 한자가 경기도 광주시예요.
+            if (isSigungu) return null
             if (index == firstContent) {
-                prefixSido(t)?.let { s ->
+                prefixSido(t.text)?.let { s ->
                     setSido(s, PREFIX_POINTS, verified = false)
                     return Region.Matched(s.official)
                 }
             }
-            val suffix = AdminRegions.sidoSuffix(t) ?: return null
-            val near = AdminRegions.oneOffNames(t).mapNotNull { n -> AdminRegions.sido(n)?.let { n to it } }
+            val suffix = AdminRegions.sidoSuffix(t.text)
+            val near = nearSidoNames(t).filter { AdminRegions.sidoSuffix(it) != null }
+                .mapNotNull { n -> AdminRegions.sido(n)?.let { n to it } }
+            if (suffix == null && near.isEmpty()) return null
             val fitting = if (next.isEmpty()) near else near.filter { (_, s) -> next.any { it.sido === s } }
             if (fitting.isNotEmpty() && fitting.map { it.second }.distinct().size == 1) {
                 setSido(fitting[0].second, FIXED_POINTS, verified = true)
                 return Region.Matched(fitting[0].first)
             }
-            if (near.isEmpty() && next.isNotEmpty()) {
+            if (suffix != null && near.isEmpty() && next.isNotEmpty()) {
                 val owners = next.map { it.sido }.distinct().filter { s -> s.names.any { AdminRegions.sidoSuffix(it) == suffix } }
                 if (owners.size == 1) {
                     setSido(owners[0], INFERRED_POINTS, verified = false)
@@ -327,21 +421,29 @@ internal object AddressReading {
             return if (junk) AdminRegions.sido(alias) else null
         }
 
-        private fun matchSigungu(t: String, index: Int): Region? {
-            val exact = AdminRegions.sigungu(t)
-            if (exact.isNotEmpty()) {
-                val fit = exact.filter(::fits)
+        private fun matchSigungu(t: Token, index: Int): Region? {
+            sigunguName(t)?.let { name ->
+                val fit = AdminRegions.sigungu(name).filter(::fits)
                 if (fit.isEmpty()) return Region.Conflict
                 take(fit, EXACT_POINTS)
-                return Region.Matched(t)
+                return Region.Matched(name)
             }
-            if (!Dict.isAllHangul(t) || AdminRegions.suffixOf(t)?.length != 1) return null
+            if (!Dict.isAllHangul(t.text) || AdminRegions.suffixOf(t.text)?.length != 1) return null
+            // 시군구를 읽은 뒤에는 일반구가 있는 시의 '…구'만 남았어요. 그 밖의 낱말은 동·도로 이름의 일부일 수 있어서
+            // 버리지 않아요(버리면 구로구 신도 | 임동 → 구로구 임동처럼 다른 곳이 돼요).
+            if (cities.isNotEmpty() && !(t.text.endsWith('구') && cities.any(AdminRegions::hasGu))) return null
             val next = exactSigunguAt(index + 1)
             val choices = mutableListOf<Choice>()
-            for (n in AdminRegions.oneOffNames(t)) {
-                val refs = AdminRegions.sigungu(n).filter { ref -> fits(ref) && (next.isEmpty() || next.any { follows(ref, it) }) }
+            for (n in nearSigunguNames(t)) {
+                // 일반구는 소속 시를 읽었을 때만 바로잡아요(始興九 → 기흥구 X).
+                val refs = AdminRegions.sigungu(n).filter { ref ->
+                    fits(ref) && (ref.city == null || cities.isNotEmpty()) && (next.isEmpty() || next.any { follows(ref, it) })
+                }
                 if (refs.isNotEmpty()) choices += Choice(n, null, refs)
-                if (sido == null && cities.isEmpty()) {
+            }
+            if (sido == null && cities.isEmpty()) {
+                for (n in nearSidoNames(t)) {
+                    if (AdminRegions.sidoSuffix(n) != null) continue
                     AdminRegions.sido(n)?.takeIf { s -> next.isEmpty() || next.any { it.sido === s } }?.let { choices += Choice(n, it, emptyList()) }
                 }
             }
@@ -375,7 +477,7 @@ internal object AddressReading {
             ref.city == null && next.city == ref.name && next.sido === ref.sido
 
         private fun exactSigunguAt(index: Int): List<AdminRegions.Sigungu> =
-            tokens.getOrNull(index)?.let { AdminRegions.sigungu(trimPunct(it)) }.orEmpty()
+            tokens.getOrNull(index)?.let { sigunguName(it.trimmed()) }?.let(AdminRegions::sigungu).orEmpty()
 
         private fun isStreet(t: String): Boolean =
             (roadName.matches(t) || areaName.matches(t)) && !AddressCheck.isNoiseToken(t) && !AdminRegions.isName(t)

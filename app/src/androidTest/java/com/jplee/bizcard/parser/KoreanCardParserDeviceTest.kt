@@ -116,6 +116,14 @@ class KoreanCardParserDeviceTest {
     }
 
     @Test
+    fun hanjaAddressesAreReadTheKoreanWayOnDevice() {
+        // 전국 한자 주소를 정자·간체, 띄어쓰기 있음·없음 네 가지 꼴로 읽어요. 공식 한자 표기(admin_regions_hanja.tsv)도 기기에서 읽어요.
+        assertTrue("한자 표기 시군구 ${RegionHanja.sigunguNames.size}곳", RegionHanja.sigunguNames.size > 240)
+        val failures = HanjaAddressCases.mismatches()
+        assertTrue("기기에서 기대와 다른 한자 주소 ${failures.size}개:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
+    @Test
     fun refineOnDevice() {
         assertEquals(2, parser.version)
         for (case in ParserCases.refineCases) {
