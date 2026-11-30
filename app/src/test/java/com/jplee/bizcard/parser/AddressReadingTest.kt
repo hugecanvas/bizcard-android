@@ -31,20 +31,18 @@ class AddressReadingTest {
         val officials = rows.filter { it[0] == "S" }.map { it[1] }.toSet()
         val cities = HashMap<String, MutableSet<String>>()
         for (row in rows) {
-            assertTrue("형식: $row", row[0] in setOf("S", "G", "O", "U") && row.size >= 3)
+            assertTrue("형식: $row", row[0] in setOf("S", "G", "O", "U", "W") && row.size >= 3)
             if (row[0] != "S") assertTrue("시도 정식 이름: $row", row[1] in officials)
             val names = when (row[0]) {
-                "U" -> row[3].split(' ')
+                "U", "W" -> row[3].split(' ')
                 else -> row[2].split(' ')
             }.filter(String::isNotEmpty)
             for (n in names) assertTrue("한글 이름: $n", n.length >= 2 && n.all { it in '가'..'힣' })
-            if (row[0] == "G") {
-                assertEquals("같은 시도 안에서 겹친 이름: $row", names.size, names.toSet().size)
-                cities.getOrPut(row[1]) { mutableSetOf() } += names
-            }
+            assertEquals("같은 줄에서 겹친 이름: $row", names.size, names.toSet().size)
+            if (row[0] == "G" || row[0] == "O") cities.getOrPut(row[1]) { mutableSetOf() } += names
         }
         // 일반구의 시는 같은 시도의 시여야 해요.
-        for (row in rows.filter { it[0] == "U" }) assertTrue("일반구의 시: $row", row[2] in cities[row[1]].orEmpty())
+        for (row in rows.filter { it[0] == "U" || it[0] == "W" }) assertTrue("일반구의 시: $row", row[2] in cities[row[1]].orEmpty())
         // 시도 이름(정식·다른 이름)은 서로 겹치지 않아요.
         val sidoNames = rows.filter { it[0] == "S" }.flatMap { listOf(it[1]) + it[2].split(' ').filter(String::isNotEmpty) }
         assertEquals(sidoNames.size, sidoNames.toSet().size)
@@ -61,6 +59,10 @@ class AddressReadingTest {
         assertEquals("화성시", AdminRegions.sigungu("동탄구").single().city)
         assertEquals("부천시", AdminRegions.sigungu("원미구").single().city)
         assertTrue(AdminRegions.sigungu("광산구").any { it.sido.official == "전남광주통합특별시" && !it.old })
+        // 없어진 시군·일반구·직할시(공식 법정동코드 자료의 폐지 이름)
+        assertTrue(AdminRegions.sigungu("마산시").single().old && AdminRegions.sigungu("용인군").single().old)
+        assertEquals("고양시", AdminRegions.sigungu("일산구").single().city)
+        assertEquals("부산광역시", AdminRegions.sido("부산직할시")!!.official)
     }
 
     @Test fun oneOffCorrectionNeedsSameSuffixAndTwoLetterPrefix() {
@@ -146,6 +148,62 @@ class AddressReadingTest {
         assertNull(AddressReading.evaluate("서울케과 끓E t 23"))
         assertNull(AddressReading.evaluate("테헤란로 123"))
         assertEquals("서울특별시 용산구 한강대로 23", AddressReading.evaluate("서量特別市 龍山區漢江大路23")!!.address)
+    }
+
+    @Test fun legalDongsLoadFromOfficialList() {
+        assertEquals("2026-11-25", LegalDongs.asOf)
+        // 사전의 모든 시군구(세종은 시군구가 없음)에 읍면동이 있어야 해요. 일반구가 있는 시는 일반구에 있어요.
+        val missing = mutableListOf<String>()
+        val rows = AdminRegions::class.java.getResourceAsStream("/com/jplee/bizcard/parser/admin_regions.tsv")!!
+            .bufferedReader(Charsets.UTF_8).readLines().filter { it.startsWith("G\t") || it.startsWith("U\t") }.map { it.split('\t') }
+        val cities = rows.filter { it[0] == "U" }.map { it[1] to it[2] }.toSet()
+        for (row in rows) {
+            val regions = if (row[0] == "U") row[3].split(' ').map { "${row[2]} $it" } else row[2].split(' ').filter { row[1] to it !in cities }
+            for (region in regions) if (LegalDongs.areas(row[1], region).current.isEmpty()) missing += "${row[1]} $region"
+        }
+        assertEquals(emptyList<String>(), missing)
+        assertTrue("조치원읍" in LegalDongs.areas("세종특별자치시", "").current)
+        // 지금 이름과 없어진 이름
+        val gangnam = LegalDongs.areas("서울특별시", "강남구")
+        assertTrue("논현동" in gangnam.current && "가락동" !in gangnam.current && "가락동" in gangnam.all)
+        assertTrue("농서리" in LegalDongs.areas("경기도", "용인군").villages("기흥면"))
+        assertTrue(LegalDongs.areas("서울특별시", "없는구").all.isEmpty())
+    }
+
+    @Test fun roadNamesNeedEveryHanjaReadWithSomeConfidence() {
+        val text = "京畿道 城南市 盆唐區 板橋驛路 235"
+        fun read(vararg low: Pair<Char, Float>) = AddressReading.bestOf(
+            listOf(AddressReading.Source(text, text.map { c -> low.firstOrNull { it.first == c }?.second ?: 0.8f })),
+        )?.address
+        assertEquals("경기도 성남시 분당구 판교역로 235", read())
+        assertEquals("실측에서 맞은 도로 이름의 가장 낮은 글자", "경기도 성남시 분당구 판교역로 235", read('驛' to 0.20f))
+        assertNull("실측에서 틀린 도로 이름(釋 0.11)처럼 낮으면 저장하지 않아요", read('驛' to 0.11f))
+        // 시도·시군구는 공식 한자로 확인하므로 신뢰도가 낮아도 돼요. 도로 이름만 봐요.
+        assertEquals("경기도 성남시 분당구 판교역로 235", read('畿' to 0.05f, '唐' to 0.04f))
+        // 신뢰도를 모르면(길이가 다르면) 보지 않아요.
+        assertEquals("경기도 성남시 분당구 판교역로 235", AddressReading.bestOf(listOf(AddressReading.Source(text, listOf(0.01f))))?.address)
+        assertEquals("경기도 성남시 분당구 판교역로 235", AddressReading.best(listOf(text))?.address)
+    }
+
+    @Test fun confidentCharactersAreNotCorrectedToAnotherDong() {
+        // 論幌洞(논황동): 幌을 자신 없게 읽었으면 강남구의 하나뿐인 논현동으로 고치고, 자신 있게 읽었으면 고치지 않아요.
+        val text = "주소: 서울特別市 江南區 論幌洞 45"
+        fun read(confidence: Float) = AddressReading.bestOf(
+            listOf(AddressReading.Source(text, text.map { if (it == '幌') confidence else 0.8f })),
+        )?.address
+        assertEquals("서울특별시 강남구 논현동 45", read(0.30f))
+        assertNull(read(0.60f))
+        // 목록에 있는 이름은 신뢰도와 상관없이 받아요.
+        val exact = text.replace('幌', '峴')
+        assertEquals("서울특별시 강남구 논현동 45", AddressReading.bestOf(listOf(AddressReading.Source(exact, exact.map { 0.1f })))?.address)
+    }
+
+    @Test fun readsSharpAsWellBetweenHanja() {
+        // 인식기가 井을 #으로 읽어요(실측 湯井面 → 湯#面). 호수 표시(#101)는 바뀌지 않아요.
+        assertEquals("충청남도 아산시 탕정면 명암리 200", AddressReading.best(listOf("忠淸南道 牙山市 湯#面鳴岩里 200"))?.address)
+        assertEquals("전라북도 정읍시 수성동 1015", AddressReading.best(listOf("全羅北道 #邑市 水城洞 1015"))?.address)
+        assertEquals(listOf("중구", "명동1가", "7", "#101"), AddressReading.tokens("中區 明洞1街 7 #101"))
+        assertEquals(listOf("논현동", "45,", "가상빌딩", "3층"), AddressReading.tokens("論峴洞 45,가상빌딩 3층"))
     }
 
     @Test fun requestsAlternativesForHanjaCardsOnly() {

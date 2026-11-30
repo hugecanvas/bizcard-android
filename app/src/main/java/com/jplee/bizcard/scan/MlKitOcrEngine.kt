@@ -148,7 +148,7 @@ class MlKitOcrEngine(context: Context) : OcrEngine {
 
     /**
      * 한국어 결과를 순수 모델로 바꿔요. 글자 단위 값(Element·Symbol)을 읽다 예상 못 한 오류가 나면
-     * 줄 글자·상자만 담아요(그 줄에는 섞은 읽기를 만들지 않고, 줄 글자는 예전과 같아요).
+     * 줄 글자·상자만 담아요(그 줄에는 합친 읽기를 만들지 않고, 줄 글자는 예전과 같아요).
      */
     private fun koreanTextLines(text: Text): List<OcrTextLine> = try {
         toTextLines(text)

@@ -58,7 +58,7 @@ internal data class OcrWord(val glyphs: List<OcrGlyph>) {
  * 인식기 결과 한 줄.
  * @param text 인식기가 준 줄 글자(앞뒤 공백 제거). 결과(OcrLine.text)에는 늘 이 값이 그대로 나가요.
  * @param box 줄 상자. 인식기가 주지 않았으면 null
- * @param words 글자 위치까지 아는 낱말들. 위치를 모르는 글자가 있으면 비어 있어요(그 줄에는 섞은 읽기를 만들지 않아요).
+ * @param words 글자 위치까지 아는 낱말들. 위치를 모르는 글자가 있으면 비어 있어요(그 줄에는 합친 읽기를 만들지 않아요).
  */
 internal data class OcrTextLine(val text: String, val box: OcrBox?, val words: List<OcrWord>) {
     /** 낱말을 한 칸 띄어 이었을 때 [text]와 같아서 글자 단위로 다시 만들어도 원문이 바뀌지 않는지 */
@@ -73,6 +73,32 @@ internal data class OcrTextLine(val text: String, val box: OcrBox?, val words: L
         fun collapseSpaces(value: String): String = value.trim().split(WHITESPACE).filter { it.isNotEmpty() }.joinToString(" ")
 
         private val WHITESPACE = Regex("\\s+")
+    }
+}
+
+/**
+ * 글자(Char)마다 신뢰도를 아는 읽기.
+ * @param confidences [text]와 길이가 같아요. 모르는 글자와 띄어쓰기는 null이에요. 하나도 모르면 비어 있어요.
+ */
+internal data class OcrReading(val text: String, val confidences: List<Float?> = emptyList()) {
+
+    /** 한 칸 띄어 [next]를 이어요. */
+    operator fun plus(next: OcrReading): OcrReading = OcrReading(
+        "$text ${next.text}",
+        if (confidences.isEmpty() && next.confidences.isEmpty()) emptyList() else known() + null + next.known(),
+    )
+
+    private fun known(): List<Float?> = confidences.ifEmpty { List(text.length) { null } }
+
+    companion object {
+        /** 낱말을 한 칸씩 띄어 이은 읽기 */
+        fun of(words: List<OcrWord>): OcrReading = words.map { word ->
+            OcrReading(word.text, word.glyphs.flatMap { g -> List(g.text.length) { g.confidence } })
+        }.reduce(OcrReading::plus)
+
+        /** 줄 글자. 글자 위치를 알면 글자마다의 신뢰도도 담아요. */
+        fun of(line: OcrTextLine): OcrReading =
+            if (line.hasGlyphGeometry) of(line.words) else OcrReading(OcrTextLine.collapseSpaces(line.text))
     }
 }
 
@@ -96,7 +122,7 @@ internal object OcrLineBuilder {
      * 줄 하나를 만들어요.
      * - 글자(Symbol) 글자를 이은 값이 Element 글자와 같으면 Symbol 상자를 써요. 아니면 Element 상자를 글자 수로 나눠요.
      * - Element 사이 띄어쓰기는 줄 글자([lineText])에서 찾아요. 줄 글자와 맞춰지지 않으면 Element마다 낱말로 봐요.
-     * - 위치를 모르는 Element(상자 없음, 글자 안 공백)가 있으면 낱말을 비워요(섞은 읽기를 만들지 않음).
+     * - 위치를 모르는 Element(상자 없음, 글자 안 공백)가 있으면 낱말을 비워요(합친 읽기를 만들지 않음).
      * - 글자 신뢰도가 없으면 Element → 줄 신뢰도를 써요.
      */
     fun build(

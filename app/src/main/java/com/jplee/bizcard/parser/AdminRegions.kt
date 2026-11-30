@@ -13,7 +13,7 @@ internal object AdminRegions {
     private const val RESOURCE = "/com/jplee/bizcard/parser/admin_regions.tsv"
 
     /** 시도 이름 끝말. 긴 것부터 봐요(강원특별자치도는 '도'가 아니라 '특별자치도'). */
-    val SIDO_SUFFIXES: List<String> = listOf("통합특별시", "특별자치시", "특별자치도", "특별시", "광역시", "도")
+    val SIDO_SUFFIXES: List<String> = listOf("통합특별시", "특별자치시", "특별자치도", "특별시", "광역시", "직할시", "도")
 
     /** 시군구 이름 끝말 */
     const val SIGUNGU_SUFFIXES = "시군구"
@@ -28,7 +28,7 @@ internal object AdminRegions {
         override fun toString(): String = official
     }
 
-    /** 시군구 하나. 일반구면 [city]가 소속 시 이름이에요(성남시 분당구). [old]는 옛 이름(O 줄)이에요. */
+    /** 시군구 하나. 일반구면 [city]가 소속 시 이름이에요(성남시 분당구). [old]는 옛 이름(O·W 줄)이에요. */
     class Sigungu(val name: String, val sido: Sido, val city: String?, val old: Boolean) {
         override fun toString(): String = listOfNotNull(sido.official, city, name).joinToString(" ")
     }
@@ -40,8 +40,8 @@ internal object AdminRegions {
         /** 낱말 경계를 찾을 때 쓰는 이름(3글자 이상 시도 이름, 모든 시군구·일반구 이름)을 첫 글자로 묶었어요. */
         val namesByFirst: Map<Char, List<String>>,
         val shortAliases: List<String>,
-        /** 일반구가 있는 시(시도, 시 이름) */
-        val citiesWithGu: Set<Pair<Sido, String>>,
+        /** (시도, 시 이름) → 일반구 이름들 */
+        val gusByCity: Map<Pair<Sido, String>, List<String>>,
         val sigunguCount: Int,
         val oldSigunguCount: Int,
         val guCount: Int,
@@ -77,7 +77,11 @@ internal object AdminRegions {
     fun sigungu(name: String): List<Sigungu> = table.sigunguByName[name].orEmpty()
 
     /** 일반구가 있는 시인지(성남시, 수원시 …) */
-    fun hasGu(city: Sigungu): Boolean = city.city == null && (city.sido to city.name) in table.citiesWithGu
+    fun hasGu(city: Sigungu): Boolean = guNames(city).isNotEmpty()
+
+    /** [city]의 일반구 이름들(없어진 일반구 포함). 일반구가 없으면 빈 목록 */
+    fun guNames(city: Sigungu): List<String> =
+        if (city.city == null) table.gusByCity[city.sido to city.name].orEmpty() else emptyList()
 
     /** 사전에 있는 이름(시도·시군구·일반구)인지 */
     fun isName(name: String): Boolean = name in table.sidoByName || name in table.sigunguByName
@@ -143,7 +147,7 @@ internal object AdminRegions {
     }
 
     private fun load(): Table {
-        val empty = Table(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyList(), emptySet(), 0, 0, 0, "")
+        val empty = Table(emptyList(), emptyMap(), emptyMap(), emptyMap(), emptyList(), emptyMap(), 0, 0, 0, "")
         val stream = try {
             AdminRegions::class.java.getResourceAsStream(RESOURCE)
         } catch (e: Exception) {
@@ -192,10 +196,10 @@ internal object AdminRegions {
                     sigungu.getOrPut(n) { mutableListOf() } += Sigungu(n, sido, null, old = cols[0] == "O")
                     if (cols[0] == "G") current++ else old++
                 }
-                "U" -> if (cols.size >= 4) {
+                "U", "W" -> if (cols.size >= 4) {
                     for (n in cols[3].split(' ').filter(String::isNotBlank)) {
-                        sigungu.getOrPut(n) { mutableListOf() } += Sigungu(n, sido, cols[2], old = false)
-                        gu++
+                        sigungu.getOrPut(n) { mutableListOf() } += Sigungu(n, sido, cols[2], old = cols[0] == "W")
+                        if (cols[0] == "U") gu++
                     }
                 }
             }
@@ -207,7 +211,7 @@ internal object AdminRegions {
             sigunguByName = sigungu,
             namesByFirst = names.groupBy { it[0] },
             shortAliases = sidoByName.keys.filter { it.length == 2 },
-            citiesWithGu = sigungu.values.flatten().mapNotNull { gu -> gu.city?.let { gu.sido to it } }.toSet(),
+            gusByCity = sigungu.values.flatten().filter { it.city != null }.groupBy({ it.sido to it.city!! }, { it.name }),
             sigunguCount = current,
             oldSigunguCount = old,
             guCount = gu,

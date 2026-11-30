@@ -81,17 +81,19 @@ class KoreanCardParser : CardParser {
         val lines = readLines(result)
         val contacts = ContactReader()
         val remaining = mutableListOf<OcrLine>()
+        val hanjaLines = mutableListOf<OcrLine>()
         var address = ""
         var inAddress = false
         for (line in lines) {
             val text = line.text.trim()
             if (text.isEmpty()) {
-                // 한국어가 통째로 빠뜨린 줄(후보만 있음): 주소로만 써요. 이름·회사·연락처에는 쓰지 않아요.
-                if (address.isEmpty()) {
-                    AddressReading.best(line.alternatives)?.let {
-                        address = it.address
-                        inAddress = true
-                    }
+                // 한국어가 통째로 빠뜨린 줄(후보만 있음): 주소이거나, 한자로 인쇄한 이름·회사·부서·직함이에요. 연락처에는 쓰지 않아요.
+                val read = if (address.isEmpty()) AddressReading.bestOf(sourcesOf(line)) else null
+                if (read != null) {
+                    address = read.address
+                    inAddress = true
+                } else {
+                    hanjaLines += line
                 }
                 continue
             }
@@ -110,7 +112,7 @@ class KoreanCardParser : CardParser {
             val picked = if (address.isEmpty() && (hasHanja || line.alternatives.isNotEmpty()) &&
                 text.any { it in '0'..'9' } && !ContactReader().read(text)
             ) {
-                AddressReading.best(listOf(text) + line.alternatives)
+                AddressReading.bestOf(listOf(AddressReading.Source(text)) + sourcesOf(line))
             } else {
                 null
             }
@@ -122,6 +124,12 @@ class KoreanCardParser : CardParser {
                 // 주소답지 않은 후보(OCR이 한자를 엉뚱한 글자로 읽은 줄)는 저장하지 않고 버려요.
                 addressLike -> inAddress = false
                 inAddress && addressExtra.matches(probe) -> address += " " + probe
+                // 한자뿐인 줄이나 읽지 못한 한자 주소 줄의 한국어 글자는 엉뚱한 글자라서 이름·회사로 쓰지 않아요.
+                HanjaFields.isHanjaOnly(line) && !ContactReader().read(text) -> {
+                    inAddress = false
+                    hanjaLines += line
+                }
+                HanjaFields.isUnreadAddress(line) && !ContactReader().read(text) -> inAddress = false
                 else -> {
                     inAddress = false
                     if (!contacts.read(text)) remaining += line.copy(text = text)
@@ -189,18 +197,22 @@ class KoreanCardParser : CardParser {
         // 자간이 넓어 갈렸다가 합친 줄(로고 "가 상 누 리")이 이름 후보에서 졌으면 회사 후보로 돌려요. 이름으로 쓴 줄은 빼요.
         names.filter { it !== best && it.row.merged && it.logoFallback }.forEach { logos += it.row }
         val c = contacts.finish()
+        // 한국어 결과로 채우지 못한 칸만 한자 줄에서 채워요.
+        val hanja = HanjaFields.read(hanjaLines)
         return ParsedCardFields(
-            name = compactHangulSpaces(best?.value.orEmpty()),
-            company = normalizeCompany(marked?.line?.text ?: logos.maxByOrNull { it.line.height }?.line?.text.orEmpty()),
-            department = department, jobTitle = title, mobile = c.mobile,
+            name = compactHangulSpaces(best?.value.orEmpty()).ifEmpty { hanja.name },
+            company = normalizeCompany(marked?.line?.text ?: logos.maxByOrNull { it.line.height }?.line?.text.orEmpty())
+                .ifEmpty { hanja.company },
+            department = department.ifEmpty { hanja.department }, jobTitle = title.ifEmpty { hanja.title }, mobile = c.mobile,
             phone = c.phone, fax = c.fax,
             email = c.email, website = c.website, address = address,
         )
     }
 
     /**
-     * 주소를 못 찾았는데 한자 주소를 놓친 것으로 보이면 true예요(scan이 중국어 인식기 후보를 붙여 다시 parse해요).
-     * - 주소가 이미 있으면 false예요(한글 주소 명함은 한 번만 인식해요, 속도).
+     * 주소를 못 찾았는데 한자 주소를 놓친 것으로 보이거나, 연락처는 있는데 이름이 없으면 true예요
+     * (scan이 중국어 인식기 후보를 붙여 다시 parse해요). 한자로 인쇄한 이름은 한국어 인식기가 읽지 못해요.
+     * - 주소와 이름이 모두 있으면 false예요(한글 명함은 한 번만 인식해요, 속도).
      * - 줄에 후보가 이미 붙어 있으면(2차) false예요.
      * - 전화·메일·날짜·우편번호가 아닌 번지 숫자가 있고 주소 단서(주소 표지, 행정 단위 끝말, 쓰레기 한글·영문)가 있는 줄이 있으면 true예요
      *   ([AddressReading.isHintLine]).
@@ -208,11 +220,11 @@ class KoreanCardParser : CardParser {
      *   주소가 없는 명함도 한 번 더 읽게 되지만, 한글 주소 명함의 속도에는 영향이 없어요([REQUEST_WHEN_ADDRESS_LINE_MISSING]).
      */
     override fun wantsAlternativeReadings(result: OcrResult, parsed: ParsedCardFields): Boolean {
-        if (parsed.address.isNotBlank()) return false
         if (result.lines.any { line -> line.alternatives.any(String::isNotBlank) }) return false
+        val hasContact = listOf(parsed.mobile, parsed.phone, parsed.fax, parsed.email).any(String::isNotBlank)
+        if (parsed.address.isNotBlank()) return parsed.name.isBlank() && hasContact
         if (readLines(result).any { AddressReading.isHintLine(it.text) }) return true
-        return REQUEST_WHEN_ADDRESS_LINE_MISSING &&
-            listOf(parsed.mobile, parsed.phone, parsed.fax, parsed.email).any(String::isNotBlank)
+        return REQUEST_WHEN_ADDRESS_LINE_MISSING && hasContact
     }
 
     /**
@@ -258,12 +270,17 @@ class KoreanCardParser : CardParser {
          */
         private fun readLines(result: OcrResult): List<OcrLine> {
             val lines = result.lines.map { line ->
-                line.copy(text = normalizeSpaces(line.text), alternatives = line.alternatives.filter(String::isNotBlank))
+                val blank = line.alternatives.all(String::isBlank)
+                line.copy(text = normalizeSpaces(line.text), alternatives = if (blank) emptyList() else line.alternatives)
             }
             if (lines.any { it.text.isNotBlank() }) return lines.filter { it.text.isNotBlank() || it.alternatives.isNotEmpty() }
             return result.text.lineSequence().map(::normalizeSpaces).filter(String::isNotBlank).map { OcrLine(it) }.toList() +
                 lines.filter { it.alternatives.isNotEmpty() }
         }
+
+        /** 줄의 후보와 글자별 신뢰도 */
+        private fun sourcesOf(line: OcrLine): List<AddressReading.Source> =
+            line.alternatives.mapIndexed { i, text -> AddressReading.Source(text, line.alternativeConfidences.getOrNull(i).orEmpty()) }
     }
 }
 

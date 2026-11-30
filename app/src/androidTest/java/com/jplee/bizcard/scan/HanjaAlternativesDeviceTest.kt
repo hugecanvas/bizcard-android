@@ -33,7 +33,7 @@ import java.io.FileOutputStream
  * - twoStageReader…: 파서가 후보를 원하면 [TwoStageReader]가 실제 엔진으로 2단계까지 돌고 원문은 한국어 결과예요.
  */
 @RunWith(AndroidJUnit4::class)
-class HanjaMergeDeviceTest {
+class HanjaAlternativesDeviceTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val engine = MlKitOcrEngine(context)
@@ -74,7 +74,7 @@ class HanjaMergeDeviceTest {
 
     /** 2단계 결과에서 한국어 줄만(새 줄 빼고, 후보 지우고) */
     private fun koreanLinesOf(result: OcrResult): List<OcrLine> =
-        result.lines.filter { it.text.isNotEmpty() }.map { it.copy(alternatives = emptyList()) }
+        result.lines.filter { it.text.isNotEmpty() }.map { it.copy(alternatives = emptyList(), alternativeConfidences = emptyList()) }
 
     private fun hasHanjaRun(text: String): Boolean =
         text.windowed(2).any { pair -> pair.all { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } }
@@ -123,6 +123,10 @@ class HanjaMergeDeviceTest {
             alternatives.any { "特別市" in it || "江南區" in it },
         )
         assertTrue(second.stats.linesWithAlternatives + second.stats.addedLines > 0)
+        // 실제 인식기는 글자마다 신뢰도를 줘요. 파서가 도로 이름을 거를 때 써요.
+        val hanjaLine = second.result.lines.first { it.alternatives.any(::hasHanjaRun) }
+        assertEquals(hanjaLine.alternatives.size, hanjaLine.alternativeConfidences.size)
+        assertTrue(hanjaLine.alternativeConfidences.first().any { it != null })
     }
 
     @Test

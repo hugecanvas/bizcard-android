@@ -42,17 +42,30 @@ internal object RegionHanja {
      */
     fun difference(src: String, form: String, name: String): Int? {
         if (src.length != form.length || name.length != form.length) return null
-        return src.indices.count { i -> !sameAt(src, form, name, i) }
+        return src.indices.count { i -> !same(src[i], form, name, i) }
     }
 
     /** [difference]가 한 자리일 때 그 자리. 아니면 null */
     fun onlyDifference(src: String, form: String, name: String): Int? {
         if (difference(src, form, name) != 1) return null
-        return src.indices.first { i -> !sameAt(src, form, name, i) }
+        return src.indices.first { i -> !same(src[i], form, name, i) }
     }
 
-    private fun sameAt(src: String, form: String, name: String, i: Int): Boolean =
-        if (HanjaHangul.isHanja(src[i])) standard(src[i]) == form[i] else src[i] == name[i]
+    /**
+     * [src]에 한 글자를 더하거나 빼면 [form]이 되는지(인식기가 글자를 빠뜨리거나 끼워 넣은 경우: 海區 → 鎭海區, 忠清请南道 → 忠淸南道).
+     * 끝 글자(행정 단위)는 빠지거나 바뀌지 않아야 해요.
+     */
+    fun isOneLetterMissingOrAdded(src: String, form: String, name: String): Boolean {
+        if (name.length != form.length || src.isEmpty() || !same(src.last(), form, name, form.lastIndex)) return false
+        return when (src.length) {
+            form.length - 1 -> form.indices.any { skip -> src.indices.all { i -> same(src[i], form, name, if (i < skip) i else i + 1) } }
+            form.length + 1 -> src.indices.any { skip -> form.indices.all { i -> same(src[if (i < skip) i else i + 1], form, name, i) } }
+            else -> false
+        }
+    }
+
+    private fun same(read: Char, form: String, name: String, i: Int): Boolean =
+        if (HanjaHangul.isHanja(read)) standard(read) == form[i] else read == name[i]
 
     private fun load(): Table {
         val empty = Table(emptyMap(), emptyMap(), emptyMap())

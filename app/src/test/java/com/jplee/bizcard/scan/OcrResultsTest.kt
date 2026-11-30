@@ -38,8 +38,12 @@ class OcrResultsTest {
     @Test
     fun `2단계 - 한국어 줄 글자·좌표·순서와 원문은 1단계와 같고 후보만 붙어요`() {
         val attachment = AlternativeReadings.Attachment(
-            alternatives = listOf(emptyList(), emptyList(), emptyList(), listOf("对鲁特別市江南區 45", "서울特別市 江南區 45"), emptyList()),
-            added = listOf(AlternativeReadings.AddedLine("釜山廣域市 海雲臺區 中洞 1", OcrBox(50, 220, 450, 250))),
+            alternatives = listOf(
+                emptyList(), emptyList(), emptyList(),
+                listOf(OcrReading("对鲁特別市江南區 45", List(12) { 0.5f }), OcrReading("서울特別市 江南區 45")),
+                emptyList(),
+            ),
+            added = listOf(AlternativeReadings.AddedLine(OcrReading("釜山廣域市 海雲臺區 中洞 1"), OcrBox(50, 220, 450, 250))),
             stats = AlternativeReadings.Stats(),
         )
 
@@ -48,8 +52,11 @@ class OcrResultsTest {
 
         assertEquals(first.text, second.text)
         val koreanLines = second.lines.filter { it.text.isNotEmpty() }
-        assertEquals(first.lines, koreanLines.map { it.copy(alternatives = emptyList()) })
-        assertEquals(listOf("对鲁特別市江南區 45", "서울特別市 江南區 45"), koreanLines.single { "H꿉" in it.text }.alternatives)
+        assertEquals(first.lines, koreanLines.map { it.copy(alternatives = emptyList(), alternativeConfidences = emptyList()) })
+        val address = koreanLines.single { "H꿉" in it.text }
+        assertEquals(listOf("对鲁特別市江南區 45", "서울特別市 江南區 45"), address.alternatives)
+        // 후보와 같은 순서의 글자별 신뢰도. 모르는 후보는 비어 있어요.
+        assertEquals(listOf(List(12) { 0.5f }, emptyList()), address.alternativeConfidences)
         // 새 줄은 글자가 비어 있고 후보만 있으며, 주소 줄과 전화 줄 사이(읽는 순서 자리)에 들어가요.
         assertEquals(listOf("김가상", "과장", "서울츄뫼라 H꿉 45", "", "M. 010-0000-1234"), second.lines.map { it.text })
         assertEquals(OcrLine("", 100, 440, 900, 500, listOf("釜山廣域市 海雲臺區 中洞 1")), second.lines[3])

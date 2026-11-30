@@ -10,7 +10,9 @@ import org.junit.Test
  */
 class AlternativeReadingsTest {
 
-    /** 글자 위치 없이 줄 글자·상자만 아는 줄(섞은 읽기는 생기지 않아요 → 중국어 읽기 후보만 봐요) */
+    private val AlternativeReadings.Attachment.texts: List<List<String>> get() = alternatives.map { line -> line.map { it.text } }
+
+    /** 글자 위치 없이 줄 글자·상자만 아는 줄(합친 읽기는 생기지 않아요 → 중국어 읽기 후보만 봐요) */
     private fun plain(text: String, left: Int, right: Int, top: Int = 100, bottom: Int = 140) =
         OcrTextLine(text, OcrBox(left, top, right, bottom), emptyList())
 
@@ -41,7 +43,8 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(emptyList(), listOf("对鲁特別市江南區 45"), emptyList<String>()), result.alternatives)
+        assertEquals(listOf(emptyList(), listOf("对鲁特別市江南區 45"), emptyList<String>()), result.texts)
+        assertTrue("글자 위치를 모르면 신뢰도도 몰라요", result.alternatives[1].single().confidences.isEmpty())
         assertTrue(result.added.isEmpty())
         assertEquals(1, result.stats.linesWithAlternatives)
         assertEquals(1, result.stats.chineseReadings)
@@ -56,7 +59,7 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(listOf("特別市 江南區 論峴洞 45")), result.alternatives)
+        assertEquals(listOf(listOf("特別市 江南區 論峴洞 45")), result.texts)
     }
 
     @Test
@@ -69,7 +72,10 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(listOf("量特別市"), listOf("江南區 論峴洞 45")), result.alternatives)
+        assertEquals(listOf(listOf("量特別市"), listOf("江南區 論峴洞 45")), result.texts)
+        // 글자마다 신뢰도를 담고, 띄어쓰기는 null이에요.
+        assertEquals(List(4) { 0.7f }, result.alternatives[0].single().confidences)
+        assertEquals(listOf(0.95f, 0.95f, 0.95f, null), result.alternatives[1].single().confidences.take(4))
     }
 
     @Test
@@ -88,8 +94,11 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(AlternativeReadings.AddedLine("仁川廣域市 延壽區 松島洞 12", OcrBox(100, 100, 640, 140))), result.added)
-        assertEquals(listOf(emptyList<String>(), emptyList()), result.alternatives)
+        assertEquals(
+            listOf(AlternativeReadings.AddedLine(OcrReading("仁川廣域市 延壽區 松島洞 12"), OcrBox(100, 100, 640, 140))),
+            result.added,
+        )
+        assertEquals(listOf(emptyList<String>(), emptyList()), result.texts)
         assertEquals(1, result.stats.addedLines)
         assertEquals(2, result.stats.skippedReadings)
     }
@@ -102,24 +111,25 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(emptyList<String>()), result.alternatives)
+        assertEquals(listOf(emptyList<String>()), result.texts)
         assertEquals(1, result.added.size)
     }
 
     @Test
-    fun `글자 위치를 알면 중국어 읽기 다음에 섞은 읽기를 붙여요`() {
+    fun `글자 위치를 알면 중국어 읽기 다음에 합친 읽기를 붙여요`() {
         val korean = listOf(line(joined(word("서울", 100, 180), word("쓰뭐뭐", 180, 300, 0.4f)), word("짜과", 320, 440, 0.35f)))
         val chinese = listOf(line(joined(word("AB", 100, 180, 0.3f), word("特別市", 180, 300, 0.9f)), word("江南區", 320, 440, 0.9f)))
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(listOf("AB特別市 江南區", "서울特別市 江南區")), result.alternatives)
+        assertEquals(listOf(listOf("AB特別市 江南區", "서울特別市 江南區")), result.texts)
         assertEquals(1, result.stats.chineseReadings)
-        assertEquals(1, result.stats.mixedReadings)
+        assertEquals(1, result.stats.fusedReadings)
+        assertTrue(result.alternatives[0].all { it.confidences.size == it.text.length })
     }
 
     @Test
-    fun `정상 한글 줄에도 중국어 읽기는 붙지만 섞은 읽기는 없어요 - 고르는 것은 파서예요`() {
+    fun `정상 한글 줄에도 중국어 읽기는 붙지만 합친 읽기는 없어요 - 고르는 것은 파서예요`() {
         val korean = listOf(
             line(word("서울특별시", 100, 300), word("강남구", 320, 440, 0.93f), word("테헤란로", 460, 620, 0.92f), word("427", 640, 700)),
         )
@@ -129,8 +139,8 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, chinese)
 
-        assertEquals(listOf(listOf("什兮特別市 江南口 大部蘭路 427")), result.alternatives)
-        assertEquals(0, result.stats.mixedReadings)
+        assertEquals(listOf(listOf("什兮特別市 江南口 大部蘭路 427")), result.texts)
+        assertEquals(0, result.stats.fusedReadings)
     }
 
     @Test
@@ -139,7 +149,7 @@ class AlternativeReadingsTest {
 
         val result = AlternativeReadings.attach(korean, emptyList())
 
-        assertEquals(listOf(emptyList<String>(), emptyList()), result.alternatives)
+        assertEquals(listOf(emptyList<String>(), emptyList()), result.texts)
         assertTrue(result.added.isEmpty())
         assertEquals(0, result.stats.linesWithAlternatives)
     }

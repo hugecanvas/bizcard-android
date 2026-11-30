@@ -14,7 +14,7 @@ class RegionHanjaTest {
 
     /** 사전(admin_regions.tsv)의 모든 시군구·일반구 이름 */
     private fun dictionaryNames(): Set<String> = rows("admin_regions.tsv").filter { it[0] != "S" }
-        .flatMap { (if (it[0] == "U") it[3] else it[2]).split(' ') }.filter(String::isNotEmpty).toSet()
+        .flatMap { (if (it[0] == "U" || it[0] == "W") it[3] else it[2]).split(' ') }.filter(String::isNotEmpty).toSet()
 
     @Test fun everyRegionNameHasHanjaExceptUncertainOnes() {
         assertEquals("한자 표기가 없는 시군구", setOf("만세구"), dictionaryNames() - RegionHanja.sigunguNames)

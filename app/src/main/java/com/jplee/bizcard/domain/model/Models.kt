@@ -62,10 +62,16 @@ data class OcrLine(
     val bottom: Int = 0,
     /**
      * 같은 자리를 다른 인식기가 읽은 다른 후보들(v1.1, 예: 중국어 인식기의 한자 읽기, 한국어·중국어를 합친 읽기).
-     * 파서는 주소 줄을 고를 때만 이 후보를 검증해 써요. 이름·전화·메일 같은 다른 필드는 [text]만 써요.
+     * 파서는 주소를 고를 때 이 후보를 공식 지명과 대조해 쓰고, [text]에서 찾지 못한 이름·회사·부서·직함만 한자로 읽어 채워요.
+     * [text]에서 찾은 값과 전화·메일은 후보로 바꾸지 않아요.
      * 비어 있으면 후보가 없는 거예요.
      */
     val alternatives: List<String> = emptyList(),
+    /**
+     * [alternatives]와 같은 순서로, 후보 글자(Char)마다의 인식 신뢰도(0..1)예요. 모르는 글자와 띄어쓰기는 null이에요.
+     * 후보의 신뢰도를 모르면 그 후보 목록이 비어 있고, 모든 후보의 신뢰도를 모르면 전체가 비어 있어요.
+     */
+    val alternativeConfidences: List<List<Float?>> = emptyList(),
 ) {
     val height: Int get() = (bottom - top).coerceAtLeast(0)
     val width: Int get() = (right - left).coerceAtLeast(0)

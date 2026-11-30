@@ -76,16 +76,15 @@ internal object OcrResults {
         private val scaleX = if (frame.bitmapWidth > 0) frame.imageWidth.toFloat() / frame.bitmapWidth else 1f
         private val scaleY = if (frame.bitmapHeight > 0) frame.imageHeight.toFloat() / frame.bitmapHeight else 1f
 
-        fun line(text: String, box: OcrBox?, alternatives: List<String>): OcrLine = if (box == null) {
-            OcrLine(text = text, alternatives = alternatives)
-        } else {
-            OcrLine(
-                text = text,
+        fun line(text: String, box: OcrBox?, alternatives: List<OcrReading>): OcrLine {
+            val confidences = if (alternatives.all { it.confidences.isEmpty() }) emptyList() else alternatives.map { it.confidences }
+            val line = OcrLine(text = text, alternatives = alternatives.map { it.text }, alternativeConfidences = confidences)
+            if (box == null) return line
+            return line.copy(
                 left = scaled(box.left, scaleX, frame.imageWidth),
                 top = scaled(box.top, scaleY, frame.imageHeight),
                 right = scaled(box.right, scaleX, frame.imageWidth),
                 bottom = scaled(box.bottom, scaleY, frame.imageHeight),
-                alternatives = alternatives,
             )
         }
 
