@@ -81,6 +81,31 @@ class SuggestionsViewModelTest {
     }
 
     @Test
+    fun `모두 선택해도 고친 적이 있는 명함은 빼고, 하나씩은 고를 수 있어요`() = runTest(main.dispatcher) {
+        val edited = CardSuggestion(sampleCard(3).let { it.copy(updatedAt = it.createdAt + 1) }, mapOf(COMPANY to "옛 회사", NAME to "김다산"))
+        repository.suggestions.value = listOf(first, second, edited)
+        val vm = SuggestionsViewModel(repository)
+        start(vm)
+        assertEquals(mapOf(1L to setOf(NAME, COMPANY), 2L to setOf(NAME)), vm.state.value!!.selectable)
+
+        vm.toggle(3, NAME)
+        vm.selectAll()
+        runCurrent()
+        assertEquals(
+            mapOf(1L to setOf(NAME, COMPANY), 2L to setOf(NAME), 3L to setOf(NAME)),
+            vm.state.value!!.selected,
+        )
+        assertTrue(vm.state.value!!.allSelected)
+
+        vm.clearSelection()
+        repository.suggestions.value = listOf(edited)
+        vm.selectAll()
+        runCurrent()
+        assertEquals(0, vm.state.value!!.selectedCount)
+        assertFalse(vm.state.value!!.allSelected)
+    }
+
+    @Test
     fun `그대로 두면 명함을 바꾸지 않고 목록에서만 빼요`() = runTest(main.dispatcher) {
         val vm = SuggestionsViewModel(repository)
         val messages = start(vm)

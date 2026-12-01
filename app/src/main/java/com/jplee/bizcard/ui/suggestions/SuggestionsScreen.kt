@@ -20,7 +20,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,13 +46,16 @@ import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.SuggestedField
 import com.jplee.bizcard.domain.model.valueOf
+import com.jplee.bizcard.domain.model.wasChanged
 import com.jplee.bizcard.ui.common.CardPhoto
 import com.jplee.bizcard.ui.common.CenteredMessage
 import com.jplee.bizcard.ui.common.HeaderBar
+import com.jplee.bizcard.ui.common.LineButton
 import com.jplee.bizcard.ui.common.SheetShape
 import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.common.WalletCard
 import com.jplee.bizcard.ui.common.WalletScreen
+import com.jplee.bizcard.ui.common.isCrowded
 import com.jplee.bizcard.ui.detail.FullScreenImageViewer
 import com.jplee.bizcard.ui.theme.LocalWalletColors
 
@@ -168,10 +171,10 @@ private fun Guide(state: SuggestionsState, onSelectAll: () -> Unit, onClear: () 
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
-            if (state.allSelected) {
-                TextButton(onClick = onClear) { Text("모두 선택 해제") }
-            } else {
-                TextButton(onClick = onSelectAll) { Text("모두 선택") }
+            when {
+                state.allSelected -> TextButton(onClick = onClear) { Text("모두 선택 해제") }
+                state.selectable.isNotEmpty() -> TextButton(onClick = onSelectAll) { Text("모두 선택") }
+                state.selectedCount > 0 -> TextButton(onClick = onClear) { Text("선택 해제") }
             }
         }
     }
@@ -223,6 +226,14 @@ private fun SuggestionCard(
                 }
             }
         }
+        if (card.wasChanged) {
+            Text(
+                UiTexts.CHANGED_CARD_NOTE,
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalWalletColors.current.attention,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
         Column(Modifier.padding(top = 12.dp)) {
             for ((field, value) in suggestion.changes) {
                 HorizontalDivider()
@@ -269,25 +280,43 @@ private fun ChangeRow(
 
 @Composable
 private fun BottomActions(selectedCount: Int, enabled: Boolean, onKeepAll: () -> Unit, onApply: () -> Unit) {
-    Surface(color = LocalWalletColors.current.card, shadowElevation = 8.dp) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+    val keep: @Composable (Modifier) -> Unit = { modifier ->
+        LineButton(
+            text = "모두 그대로 두기",
+            onClick = onKeepAll,
+            enabled = enabled,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            modifier = modifier.heightIn(min = 52.dp),
+        )
+    }
+    val apply: @Composable (Modifier) -> Unit = { modifier ->
+        Button(
+            onClick = onApply,
+            enabled = enabled && selectedCount > 0,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            modifier = modifier.heightIn(min = 52.dp),
         ) {
-            OutlinedButton(onClick = onKeepAll, enabled = enabled, modifier = Modifier.heightIn(min = 52.dp)) {
-                Text("모두 그대로 두기")
+            Text(
+                if (selectedCount > 0) "고른 값 ${selectedCount}개 저장" else "바꿀 값을 고르세요",
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+    Surface(color = LocalWalletColors.current.card, shadowElevation = 8.dp) {
+        val modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+        if (isCrowded()) {
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                apply(Modifier.fillMaxWidth())
+                keep(Modifier.fillMaxWidth())
             }
-            Button(
-                onClick = onApply,
-                enabled = enabled && selectedCount > 0,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 52.dp),
-            ) {
-                Text(if (selectedCount > 0) "고른 값 ${selectedCount}개 저장" else "바꿀 값을 고르세요", fontWeight = FontWeight.Bold)
+        } else {
+            Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                keep(Modifier)
+                apply(Modifier.weight(1f))
             }
         }
     }

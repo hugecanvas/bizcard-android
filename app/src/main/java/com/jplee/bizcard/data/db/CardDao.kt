@@ -6,7 +6,11 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import com.jplee.bizcard.data.SearchText
+import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.domain.model.SuggestedField
 import com.jplee.bizcard.domain.model.withSuggested
 import kotlinx.coroutines.flow.Flow
@@ -54,6 +58,14 @@ abstract class CardDao {
 
     @Update
     abstract suspend fun update(card: CardEntity): Int
+
+    /** 카드 전체를 바꾸고, 값이 바뀐 칸의 제안을 지워요(한 트랜잭션). 메모처럼 제안이 없는 칸만 바꾸면 제안은 그대로예요. */
+    @Transaction
+    open suspend fun updateCard(card: CardEntity) {
+        val before = getById(card.id)?.toDomain() ?: return
+        update(card)
+        dropChangedSuggestions(before)
+    }
 
     @Query("DELETE FROM cards WHERE id = :id")
     abstract suspend fun deleteById(id: Long): Int
@@ -141,6 +153,47 @@ abstract class CardDao {
         readVersion: Int?,
     ): Int
 
+    /**
+     * OCR이 채우는 열만 바꾸고([updateOcrColumns]), 맞지 않게 된 제안을 지워요(한 트랜잭션).
+     * 사진을 다시 읽었으면([readVersion]이 있으면) 제안은 예전 결과라 모두 지우고, 아니면 값이 바뀐 칸의 제안만 지워요.
+     */
+    @Transaction
+    open suspend fun updateOcr(
+        id: Long,
+        fields: ParsedCardFields,
+        rawText: String,
+        imagePath: String?,
+        updatedAt: Long,
+        review: CardReview?,
+        readVersion: Int?,
+    ) {
+        val before = getById(id)?.toDomain() ?: return
+        updateOcrColumns(
+            id = id,
+            name = fields.name,
+            nameEn = fields.nameEn,
+            company = fields.company,
+            department = fields.department,
+            jobTitle = fields.jobTitle,
+            mobile = fields.mobile,
+            phone = fields.phone,
+            fax = fields.fax,
+            email = fields.email,
+            website = fields.website,
+            address = fields.address,
+            rawText = rawText,
+            imagePath = imagePath,
+            updatedAt = updatedAt,
+            searchDigits = SearchText.searchDigits(fields.mobile, fields.phone, fields.fax),
+            searchInitials = SearchText.searchInitials(fields.name, fields.company),
+            reviewFields = review?.fieldsColumn(),
+            nameCandidates = review?.let { candidatesColumn(it.nameCandidates) },
+            companyCandidates = review?.let { candidatesColumn(it.companyCandidates) },
+            readVersion = readVersion,
+        )
+        if (readVersion != null) deleteSuggestion(id) else dropChangedSuggestions(before)
+    }
+
     /** 즐겨찾기 열만 바꿔요. */
     @Query("UPDATE cards SET favorite = :favorite WHERE id = :id")
     abstract suspend fun updateFavorite(id: Long, favorite: Boolean): Int
@@ -206,5 +259,13 @@ abstract class CardDao {
     @Transaction
     open suspend fun deleteSuggestions(cardIds: Set<Long>) {
         cardIds.forEach { deleteSuggestion(it) }
+    }
+
+    /** 명함이 [before]에서 바뀐 뒤에 불러요. 값이 바뀐 칸의 제안을 지워요. */
+    private suspend fun dropChangedSuggestions(before: BusinessCard) {
+        val suggestion = suggestion(before.id) ?: return
+        val after = getById(before.id)?.toDomain() ?: return
+        val rest = suggestion.withoutChangedFields(before, after)
+        if (rest == null) deleteSuggestion(before.id) else upsertSuggestion(rest)
     }
 }

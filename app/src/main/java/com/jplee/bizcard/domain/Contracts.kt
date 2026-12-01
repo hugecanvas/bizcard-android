@@ -47,7 +47,10 @@ interface CardRepository {
     /** @return 새로 생성된 id */
     suspend fun insertCard(card: BusinessCard): Long
 
-    /** 편집 화면 저장처럼 카드 전체를 바꿀 때만 써요. 일부 열만 바꿀 때는 아래 전용 함수를 써요. */
+    /**
+     * 편집 화면 저장처럼 카드 전체를 바꿀 때만 써요. 일부 열만 바꿀 때는 아래 전용 함수를 써요.
+     * 값이 바뀐 칸에 남은 제안([observeSuggestions])은 함께 지워요(고친 값을 예전 제안으로 되돌리라고 하지 않게).
+     */
     suspend fun updateCard(card: BusinessCard)
 
     /** 명함을 지우고, imagePath가 앱 내부 cards 폴더의 파일이면 그 파일도 지워요. 처리 기록은 남겨 재등록을 막아요. */
@@ -81,6 +84,7 @@ interface CardRepository {
      * 다시 인식 결과를 저장해요. OCR이 채우는 열(name~address, nameEn, rawText, imagePath, updatedAt)만 바꾸고
      * memo·favorite·createdAt·sourceUri는 그대로 둬요. 명함이 없으면 아무것도 하지 않아요.
      * 어떤 값을 넣을지(빈 OCR 필드는 기존 값 유지 등)는 호출하는 쪽(scan)이 정해서 넘겨요.
+     * 값이 바뀐 칸에 남은 제안은 함께 지우고, 사진을 다시 읽었으면([readVersion]이 있으면) 그 명함의 제안을 모두 지워요.
      * @param review 확인이 필요한 칸과 다른 후보(v1.2). null이면 그대로 둬요.
      * @param readVersion 이 명함을 읽은 인식 규칙 버전(v1.2). null이면 그대로 둬요.
      */

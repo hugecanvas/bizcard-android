@@ -9,6 +9,7 @@ import com.jplee.bizcard.data.db.preparedForUpdate
 import com.jplee.bizcard.data.db.suggestionEntity
 import com.jplee.bizcard.data.db.toDomain
 import com.jplee.bizcard.data.db.toEntity
+import com.jplee.bizcard.data.db.withoutChangedFields
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.CardSuggestion
@@ -72,6 +73,24 @@ class EntityMappersTest {
         assertEquals(null, suggestionEntity(7, mapOf(SuggestedField.NAME to " ")))
         val changes = mapOf(SuggestedField.NAME to "김가산", SuggestedField.JOB_TITLE to "과장")
         assertEquals(changes, suggestionEntity(7, changes)!!.changes())
+    }
+
+    @Test
+    fun suggestion_dropsFieldsChangedByUser() {
+        val changes = mapOf(
+            SuggestedField.NAME to "김가산", SuggestedField.COMPANY to "(주)새회사", SuggestedField.JOB_TITLE to "과장",
+        )
+        val suggestion = suggestionEntity(7, changes)!!
+
+        // 이름을 직접 고치면 이름 제안만 사라져요(고친 값이 제안과 달라도).
+        val renamed = sample.copy(name = "김나산", updatedAt = 3_000L)
+        assertEquals(changes - SuggestedField.NAME, suggestion.withoutChangedFields(sample, renamed)!!.changes())
+        // 메모·연락처·즐겨찾기만 바꾸면 그대로예요.
+        val memo = sample.copy(memo = "새 메모", mobile = "010-0000-9999", favorite = false, updatedAt = 3_000L)
+        assertEquals(suggestion, suggestion.withoutChangedFields(sample, memo))
+        // 제안한 칸을 모두 고치면 남는 제안이 없어요.
+        val all = renamed.copy(company = "다른 회사", jobTitle = "")
+        assertEquals(null, suggestion.withoutChangedFields(sample, all))
     }
 
     @Test

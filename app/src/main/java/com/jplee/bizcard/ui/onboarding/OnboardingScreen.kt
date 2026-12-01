@@ -275,11 +275,11 @@ private fun SampleCard(
     ) {
         Column(Modifier.padding(14.dp)) {
             Text(company, fontSize = 8.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold, color = ink)
-            Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Bottom) {
                 Text(name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, color = ink)
                 Text(title, fontSize = 7.sp, lineHeight = 12.sp, color = ink, modifier = Modifier.padding(start = 6.dp))
             }
-            Text("010-0000-1234", fontSize = 7.sp, lineHeight = 9.sp, color = ink, modifier = Modifier.padding(top = 12.dp))
+            Text("010-0000-1234", fontSize = 7.sp, lineHeight = 9.sp, color = ink, modifier = Modifier.padding(top = 8.dp))
             Text("hello@example.com", fontSize = 7.sp, lineHeight = 9.sp, color = ink)
         }
     }

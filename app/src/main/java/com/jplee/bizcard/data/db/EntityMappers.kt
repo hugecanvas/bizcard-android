@@ -101,6 +101,10 @@ internal fun SuggestionEntity.changes(): Map<SuggestedField, String> = mapOf(
     SuggestedField.ADDRESS to address,
 ).filterValues(String::isNotBlank)
 
+/** [before]에서 [after]로 값이 바뀐 칸을 뺀 제안. 남은 제안이 없으면 null이에요. */
+internal fun SuggestionEntity.withoutChangedFields(before: BusinessCard, after: BusinessCard): SuggestionEntity? =
+    suggestionEntity(cardId, changes().filterKeys { before.valueOf(it) == after.valueOf(it) })
+
 /** 그 사이 명함과 같아진 값은 빼요. 남은 값이 없으면 null이에요. */
 internal fun SuggestionWithCard.toDomain(): CardSuggestion? {
     val card = card.toDomain()

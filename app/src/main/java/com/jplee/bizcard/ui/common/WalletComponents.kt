@@ -1,5 +1,6 @@
 package com.jplee.bizcard.ui.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,16 +24,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -41,19 +47,25 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +73,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -184,6 +197,34 @@ fun RoundIconButton(
     }
 }
 
+/** 테두리만 있는 버튼. Material 기본값은 글자가 회색이고 테두리가 거의 보이지 않아 색을 정해 둬요. */
+@Composable
+fun LineButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    border: BorderStroke = BorderStroke(1.dp, LocalWalletColors.current.fieldBorder),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+        border = border,
+        contentPadding = contentPadding,
+        modifier = modifier,
+    ) { Text(text, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+}
+
+/** 화면이 좁거나 글자가 커서 나란히 둔 버튼의 글자가 넘칠 수 있는지. 그러면 버튼을 위아래로 놓아요. */
+@Composable
+fun isCrowded(): Boolean {
+    val density = LocalDensity.current
+    val widthInDp = LocalWindowInfo.current.containerSize.width / density.density
+    return widthInDp / density.fontScale < 300f
+}
+
 /** "확인 필요" 표시 */
 @Composable
 fun ReviewChip(modifier: Modifier = Modifier) {
@@ -213,6 +254,59 @@ fun CardPhoto(imagePath: String?, width: Dp, height: Dp, radius: Dp, modifier: M
             .clip(shape)
             .then(if (border) Modifier.border(1.dp, LocalWalletColors.current.photoBorder, shape) else Modifier),
     )
+}
+
+/**
+ * 머리글 위에 놓는 명함 사진. [width] x [height] 자리 안에서 사진 비율에 맞춰, 잘리거나 옆이 비지 않게 보여줘요.
+ * 누르면 [onClick]을 불러요. 사진을 열지 못하면 아이콘을 보여주고 누를 수 없어요.
+ * 그림자가 아래로 6dp 나오므로 아래쪽에 그만큼 여백이 있어야 해요.
+ */
+@Composable
+fun HeaderCardPhoto(
+    imagePath: String?,
+    width: Dp,
+    height: Dp,
+    radius: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    onError: () -> Unit = {},
+) {
+    var loaded by remember(imagePath) { mutableStateOf(false) }
+    var failed by remember(imagePath) { mutableStateOf(imagePath.isNullOrBlank()) }
+    var ratio by remember(imagePath) { mutableFloatStateOf(width / height) }
+    val shadow = LocalWalletColors.current.cardShadow
+    Box(
+        modifier = modifier
+            .widthIn(max = width)
+            .fillMaxWidth()
+            .aspectRatio(width / height),
+        contentAlignment = Alignment.Center,
+    ) {
+        CardImage(
+            imagePath = imagePath,
+            contentDescription = if (loaded) "명함 이미지" else null,
+            contentScale = ContentScale.Fit,
+            placeholderIconSize = 48.dp,
+            onLoaded = {
+                if (it != null) ratio = it
+                loaded = true
+            },
+            onError = {
+                failed = true
+                onError()
+            },
+            modifier = Modifier
+                .aspectRatio(ratio)
+                // 사진의 비율을 알기 전에는 숨겨서, 빈 틀이 보였다가 크기가 바뀌지 않게 해요.
+                .alpha(if (loaded || failed) 1f else 0f)
+                .drawBehind {
+                    // 명함이 머리글 위에 놓인 것처럼 아래쪽에만 그림자를 둬요.
+                    drawRoundRect(shadow, topLeft = Offset(0f, 6.dp.toPx()), cornerRadius = CornerRadius(radius.toPx()))
+                }
+                .clip(RoundedCornerShape(radius))
+                .clickable(enabled = loaded, onClickLabel = "크게 보기", onClick = onClick),
+        )
+    }
 }
 
 /** 목록 위의 한 줄 안내. 줄 전체가 버튼이에요. */

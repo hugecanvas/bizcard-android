@@ -5,6 +5,7 @@ import com.jplee.bizcard.domain.CompanyPeers
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ReviewField
+import com.jplee.bizcard.domain.model.wasChanged
 import kotlinx.coroutines.flow.first
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -43,7 +44,7 @@ internal class CompanyChecker(
 
     private suspend fun check(id: Long, all: List<BusinessCard>) {
         val card = cards.getCard(id) ?: return
-        if (card.updatedAt != card.createdAt) return // 사용자가 고쳤거나 다시 인식했어요.
+        if (card.wasChanged) return // 사용자가 고쳤거나 다시 인식했어요.
         val suggestion = CompanyPeers.suggestionFor(card, all)
         val isUnsure = card.company.isBlank() || ReviewField.COMPANY in card.review.fields
         val name = suggestion?.company ?: (if (isUnsure) CompanyPeers.agreedName(card, all) else null) ?: return

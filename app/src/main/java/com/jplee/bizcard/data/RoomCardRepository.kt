@@ -58,7 +58,7 @@ class RoomCardRepository(
         cardDao.insert(card.preparedForInsert(clock()).toEntity())
 
     override suspend fun updateCard(card: BusinessCard) {
-        cardDao.update(card.preparedForUpdate(clock()).toEntity())
+        cardDao.updateCard(card.preparedForUpdate(clock()).toEntity())
     }
 
     override suspend fun deleteCard(id: Long) {
@@ -95,29 +95,7 @@ class RoomCardRepository(
         review: CardReview?,
         readVersion: Int?,
     ) {
-        cardDao.updateOcrColumns(
-            id = id,
-            name = fields.name,
-            nameEn = fields.nameEn,
-            company = fields.company,
-            department = fields.department,
-            jobTitle = fields.jobTitle,
-            mobile = fields.mobile,
-            phone = fields.phone,
-            fax = fields.fax,
-            email = fields.email,
-            website = fields.website,
-            address = fields.address,
-            rawText = rawText,
-            imagePath = imagePath,
-            updatedAt = if (updatedAt > 0) updatedAt else clock(),
-            searchDigits = SearchText.searchDigits(fields.mobile, fields.phone, fields.fax),
-            searchInitials = SearchText.searchInitials(fields.name, fields.company),
-            reviewFields = review?.fieldsColumn(),
-            nameCandidates = review?.let { candidatesColumn(it.nameCandidates) },
-            companyCandidates = review?.let { candidatesColumn(it.companyCandidates) },
-            readVersion = readVersion,
-        )
+        cardDao.updateOcr(id, fields, rawText, imagePath, if (updatedAt > 0) updatedAt else clock(), review, readVersion)
     }
 
     /** 확인이 필요한 칸과 후보 열만 UPDATE해요. */

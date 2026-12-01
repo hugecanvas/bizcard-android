@@ -182,4 +182,23 @@ class CardRecheckerTest {
         )
         for ((id, card) in before) assertEquals(card.copy(readVersion = BusinessCard.READING_VERSION), cards.cards[id])
     }
+
+    @Test
+    fun `확인하는 동안 그대로 두기로 한 명함에는 회사 이름도 다시 제안하지 않아요`() = runTest {
+        val cards = repository(4)
+        for (id in 1L..4) cards.cards[id] = cards.cards.getValue(id).copy(email = "user$id@gasang.example.com")
+        for (id in 1L..2) cards.cards[id] = cards.cards.getValue(id).copy(company = "가상전거")
+        for (id in 5L..6) cards.cards[id] = cards.cards.getValue(4).copy(id = id, readVersion = BusinessCard.READING_VERSION)
+        val rechecker = rechecker(cards) { id ->
+            cards.saveRecheck(id, if (id <= 2L) mapOf(SuggestedField.JOB_TITLE to "과장") else emptyMap())
+            if (id == 4L) cards.suggestions.remove(1) // 1번은 사용자가 "그대로 두기"를 눌렀어요.
+            if (id <= 2L) Outcome.SUGGESTED else Outcome.UNCHANGED
+        }
+        rechecker.start()
+        advanceUntilIdle()
+        assertEquals(
+            mapOf(2L to mapOf(SuggestedField.JOB_TITLE to "과장", SuggestedField.COMPANY to "가상전기")),
+            cards.suggestions.toMap(),
+        )
+    }
 }

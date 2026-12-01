@@ -9,6 +9,7 @@ import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.ScanSummary
+import com.jplee.bizcard.domain.model.valueOf
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
@@ -380,8 +381,9 @@ internal class ScanProcessor(
             val changes = if (ScanRules.isNotACard(reading.rawText, fields)) {
                 emptyMap()
             } else {
-                // 읽는 동안 사용자가 고쳤을 수 있어 저장하기 직전의 값과 비교해요.
-                RecheckRules.changes(cardRepository.getCard(cardId) ?: card, fields, reading.review)
+                // 저장하기 직전의 값과 비교하고, 읽는 동안 사용자가 고친 칸은 제안하지 않아요.
+                val latest = cardRepository.getCard(cardId) ?: card
+                RecheckRules.changes(latest, fields, reading.review).filterKeys { card.valueOf(it) == latest.valueOf(it) }
             }
             cardRepository.saveRecheck(cardId, changes)
             if (changes.isEmpty()) CardRechecker.Outcome.UNCHANGED else CardRechecker.Outcome.SUGGESTED

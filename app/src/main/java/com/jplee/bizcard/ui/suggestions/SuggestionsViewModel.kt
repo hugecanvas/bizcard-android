@@ -9,6 +9,7 @@ import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.SuggestedField
+import com.jplee.bizcard.domain.model.wasChanged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -32,7 +33,17 @@ data class SuggestionsState(
 ) {
     val selectedCount: Int get() = selected.values.sumOf { it.size }
     val totalCount: Int get() = suggestions.sumOf { it.changes.size }
-    val allSelected: Boolean get() = totalCount > 0 && selectedCount == totalCount
+
+    /**
+     * "모두 선택"으로 고를 칸(명함 id → 칸). 고친 적이 있는 명함은 빼요.
+     * 직접 고친 값을 한꺼번에 되돌리는 실수를 막고, 필요하면 하나씩 고를 수 있어요.
+     */
+    val selectable: Map<Long, Set<SuggestedField>> =
+        suggestions.filterNot { it.card.wasChanged }.associate { it.card.id to it.changes.keys.toSet() }
+
+    /** "모두 선택"으로 고를 칸을 모두 골랐는지 */
+    val allSelected: Boolean
+        get() = selectable.isNotEmpty() && selectable.all { (id, fields) -> selected[id].orEmpty().containsAll(fields) }
 }
 
 /**
@@ -62,9 +73,10 @@ class SuggestionsViewModel(private val cardRepository: CardRepository) : ViewMod
         current + (cardId to if (field in fields) fields - field else fields + field)
     }
 
+    /** 고친 적이 없는 명함의 값을 모두 골라요. 따로 골라 둔 값은 그대로예요. */
     fun selectAll() {
-        val all = state.value?.suggestions.orEmpty()
-        chosen.value = all.associate { it.card.id to it.changes.keys.toSet() }
+        val all = state.value?.selectable.orEmpty()
+        chosen.update { it + all }
     }
 
     fun clearSelection() {

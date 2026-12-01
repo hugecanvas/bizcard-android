@@ -54,9 +54,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -177,6 +181,7 @@ fun CardListScreen(
     val banner = StatusBanners.from(scanState, folderStatus)
     val overview = summary
     val favorites = if (result?.isFullList == true) overview?.favorites.orEmpty() else emptyList()
+    KeepTopInView(listState, result, hasFavorites = favorites.isNotEmpty())
 
     WalletScreen(
         snackbarHostState = snackbarHostState,
@@ -202,7 +207,12 @@ fun CardListScreen(
                     item(FAVORITES_KEY) { FavoriteStrip(favorites, onOpen = onOpenCard, onCall = call) }
                 }
                 item(SHEET_KEY) {
-                    Surface(color = MaterialTheme.colorScheme.surface, shape = SheetShape) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = SheetShape,
+                        // 안에 아무것도 없어도 둥근 모서리만큼은 차지해야 아래 시트 색(listSheetBackdrop)과 이어져요.
+                        modifier = Modifier.heightIn(min = SheetRadius),
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -265,6 +275,28 @@ fun CardListScreen(
 
     rescanPreview?.let { preview ->
         RescanConfirmDialog(preview = preview, onConfirm = vm::confirmRescan, onDismiss = vm::dismissRescan)
+    }
+}
+
+/**
+ * - 검색어나 "확인 필요" 조건이 바뀌면 새 목록을 맨 위부터 보여줘요.
+ * - 즐겨찾기 줄은 시트보다 늦게 생길 수 있어요(앱을 켤 때, 검색을 지울 때, 처음 즐겨찾기를 더할 때). LazyColumn은 보고 있던
+ *   줄을 그 자리에 두므로, 맨 위를 보고 있었다면 새로 생긴 즐겨찾기가 위에 가려지지 않게 맨 위로 맞춰요.
+ */
+@Composable
+private fun KeepTopInView(state: LazyListState, result: CardListResult?, hasFavorites: Boolean) {
+    val condition = result?.let { "${it.reviewOnly}|${it.query}" }
+    // 상세 화면에 다녀와도 보던 자리를 잃지 않게, 마지막으로 보여준 조건을 저장해 둬요.
+    var shown by rememberSaveable { mutableStateOf<String?>(null) }
+    DisposableEffect(condition, hasFavorites) {
+        // 새 목록을 배치하기 전이라 목록 위치는 아직 바뀌기 전 값이에요.
+        if (condition != null) {
+            val isNewCondition = shown != null && shown != condition
+            val wasAtTop = state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset == 0
+            if (isNewCondition || (hasFavorites && wasAtTop)) state.requestScrollToItem(0)
+            shown = condition
+        }
+        onDispose {}
     }
 }
 

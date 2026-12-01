@@ -28,7 +28,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHostState
@@ -57,15 +56,17 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.ReviewField
-import com.jplee.bizcard.ui.common.CardPhoto
 import com.jplee.bizcard.ui.common.CenteredMessage
 import com.jplee.bizcard.ui.common.HeaderBar
+import com.jplee.bizcard.ui.common.HeaderCardPhoto
+import com.jplee.bizcard.ui.common.LineButton
 import com.jplee.bizcard.ui.common.SheetShape
 import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.common.WalletScreen
 import com.jplee.bizcard.ui.common.rememberSheetBackdropState
 import com.jplee.bizcard.ui.common.sheetBackdrop
 import com.jplee.bizcard.ui.common.sheetTop
+import com.jplee.bizcard.ui.detail.FullScreenImageViewer
 import com.jplee.bizcard.ui.theme.LocalWalletColors
 
 @Composable
@@ -152,6 +153,7 @@ fun CardEditScreen(
 @Composable
 private fun EditContent(vm: CardEditViewModel, bottomPadding: Dp) {
     val backdrop = rememberSheetBackdropState()
+    var showPhoto by rememberSaveable { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -160,14 +162,14 @@ private fun EditContent(vm: CardEditViewModel, bottomPadding: Dp) {
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 사진을 보면서 고칠 수 있게 위에 두고, 아래를 고칠 때는 함께 스크롤돼요.
-        CardPhoto(
+        // 사진을 보면서 고칠 수 있게 위에 두고, 아래를 고칠 때는 함께 스크롤돼요. 누르면 크게 봐요.
+        HeaderCardPhoto(
             imagePath = vm.imagePath,
-            width = 190.dp,
-            height = 108.dp,
+            width = 204.dp,
+            height = 118.dp,
             radius = 10.dp,
-            border = false,
-            modifier = Modifier.padding(bottom = 16.dp),
+            onClick = { showPhoto = true },
+            modifier = Modifier.padding(bottom = 22.dp),
         )
         Surface(
             color = MaterialTheme.colorScheme.surface,
@@ -186,6 +188,11 @@ private fun EditContent(vm: CardEditViewModel, bottomPadding: Dp) {
                 )
             }
         }
+    }
+
+    val path = vm.imagePath
+    if (showPhoto && !path.isNullOrBlank()) {
+        FullScreenImageViewer(imagePath = path, contentDescription = "명함 이미지", onDismiss = { showPhoto = false })
     }
 }
 
@@ -241,7 +248,7 @@ private fun Candidates(vm: CardEditViewModel, field: ReviewField) {
 
     if (peer != null || flagged) {
         Text(
-            text = if (peer != null) UiTexts.peerMessage(peer) else "제대로 읽었는지 사진과 비교해 주세요",
+            text = if (peer != null) UiTexts.peerMessage(peer) else "위 사진을 눌러 크게 보고 맞는지 확인해 주세요",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.attention,
         )
@@ -254,11 +261,11 @@ private fun Candidates(vm: CardEditViewModel, field: ReviewField) {
             }
         }
         if (candidates.isNotEmpty() && !expanded) {
-            OutlinedButton(onClick = { expanded = true }) { Text("다른 후보 보기") }
+            LineButton("다른 후보 보기", onClick = { expanded = true })
         }
         if (expanded) {
             for (candidate in candidates) {
-                OutlinedButton(onClick = { vm.choose(field, candidate) }) { Text(candidate) }
+                LineButton(candidate, onClick = { vm.choose(field, candidate) })
             }
         }
     }

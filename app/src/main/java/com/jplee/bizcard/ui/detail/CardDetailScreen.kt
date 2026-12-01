@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,15 +68,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -94,9 +88,9 @@ import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.ui.actions.ContactActions
 import com.jplee.bizcard.ui.actions.ContactUris
-import com.jplee.bizcard.ui.common.CardImage
 import com.jplee.bizcard.ui.common.CenteredMessage
 import com.jplee.bizcard.ui.common.HeaderBar
+import com.jplee.bizcard.ui.common.HeaderCardPhoto
 import com.jplee.bizcard.ui.common.RoundIconButton
 import com.jplee.bizcard.ui.common.SheetShape
 import com.jplee.bizcard.ui.common.UiTexts
@@ -347,46 +341,33 @@ private fun DetailContent(
 /** 머리글 위의 명함 사진. 누르면 크게 봐요. */
 @Composable
 private fun HeaderPhoto(card: BusinessCard, imageStatus: ImageStatus, onClick: () -> Unit) {
-    // 파일은 있는데 디코드하지 못한 경우(손상된 사본)도 확대 보기를 막아요.
+    // 파일은 있는데 디코드하지 못한 경우(손상된 사본)도 안내해요.
     var decodeFailed by remember(card.imagePath) { mutableStateOf(false) }
-    val canOpen = imageStatus == ImageStatus.AVAILABLE && !decodeFailed
     val note = when {
         imageStatus == ImageStatus.NONE -> "명함 이미지가 없어요"
         imageStatus == ImageStatus.MISSING || decodeFailed -> "이미지를 찾을 수 없어요"
         else -> null
     }
-    val colors = LocalWalletColors.current
-    val shape = RoundedCornerShape(12.dp)
     Column(
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .widthIn(max = 304.dp)
-                .fillMaxWidth()
-                .padding(bottom = 6.dp)
-                .drawBehind {
-                    // 명함이 머리글 위에 놓인 것처럼 아래쪽에만 그림자를 둬요.
-                    drawRoundRect(colors.cardShadow, topLeft = Offset(0f, 6.dp.toPx()), cornerRadius = CornerRadius(12.dp.toPx()))
-                },
-        ) {
-            CardImage(
-                // 파일이 없으면 로드가 실패해 깨진 이미지 아이콘이 보여요.
-                imagePath = card.imagePath,
-                contentDescription = if (canOpen) "명함 이미지" else null,
-                contentScale = ContentScale.Fit,
-                placeholderIconSize = 48.dp,
-                onError = { decodeFailed = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(304f / 174f)
-                    .clip(shape)
-                    .clickable(enabled = canOpen, onClickLabel = "크게 보기", onClick = onClick),
-            )
-        }
+        // 파일이 없으면 로드가 실패해 깨진 이미지 아이콘이 보여요.
+        HeaderCardPhoto(
+            imagePath = card.imagePath,
+            width = 304.dp,
+            height = 180.dp,
+            radius = 12.dp,
+            onClick = onClick,
+            onError = { decodeFailed = true },
+        )
         note?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onHeaderMuted, modifier = Modifier.padding(top = 8.dp))
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalWalletColors.current.onHeaderMuted,
+                modifier = Modifier.padding(top = 14.dp),
+            )
         }
     }
 }

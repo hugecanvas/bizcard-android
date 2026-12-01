@@ -846,6 +846,19 @@ class ScanProcessorTest {
     }
 
     @Test
+    fun `저장된 명함 다시 확인 - 읽는 동안 사용자가 고친 칸은 제안하지 않아요`() = runTest {
+        val id = storedCard()
+        val uri = "file:///data/cards/old.jpg"
+        ocr.texts[uri] = CARD_TEXT
+        ocr.onRecognize[uri] = { repository.cards[id] = repository.cards.getValue(id).copy(name = "방금 고친 이름") }
+
+        assertEquals(CardRechecker.Outcome.SUGGESTED, processor.recheck(id))
+
+        assertEquals(mapOf(SuggestedField.COMPANY to "(주)샘플테크"), repository.suggestions.getValue(id))
+        assertEquals("방금 고친 이름", repository.cards.getValue(id).name)
+    }
+
+    @Test
     fun `저장된 명함 다시 확인 - 명함이 아니면 제안하지 않고, 읽거나 저장하지 못하면 다음에 다시 해요`() = runTest {
         val notCard = storedCard("/data/cards/a.jpg")
         ocr.texts["file:///data/cards/a.jpg"] = "..."

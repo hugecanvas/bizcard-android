@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,7 +33,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +61,7 @@ import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.ui.common.HeaderBar
+import com.jplee.bizcard.ui.common.LineButton
 import com.jplee.bizcard.ui.common.ProgressLine
 import com.jplee.bizcard.ui.common.RescanConfirmDialog
 import com.jplee.bizcard.ui.common.ScanProgressBanner
@@ -70,6 +72,7 @@ import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.common.UnrecognizedSheet
 import com.jplee.bizcard.ui.common.WalletCard
 import com.jplee.bizcard.ui.common.WalletScreen
+import com.jplee.bizcard.ui.common.isCrowded
 import com.jplee.bizcard.ui.common.rememberFolderPicker
 import com.jplee.bizcard.ui.theme.LocalWalletColors
 
@@ -139,7 +142,7 @@ fun SettingsScreen(
 
                     SectionHeader("명함")
                     WalletCard {
-                        SettingRow("저장된 명함") {
+                        ValueRow("저장된 명함") {
                             Text(
                                 cardCount?.let { "${it}장" } ?: "",
                                 style = MaterialTheme.typography.titleMedium,
@@ -157,7 +160,7 @@ fun SettingsScreen(
                             ) { Chevron() }
                         }
                         HorizontalDivider()
-                        SettingRow("마지막 스캔") {
+                        ValueRow("마지막 스캔") {
                             Text(
                                 settings?.let { UiTexts.lastScanText(it.lastScanAt) } ?: "",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -232,28 +235,33 @@ private fun FolderSection(folder: FolderInfo?, running: Boolean, onPick: () -> U
             )
         }
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedButton(
+    val pick: @Composable (Modifier) -> Unit = { modifier ->
+        LineButton(
+            text = "폴더 변경",
             onClick = onPick,
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
             contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp),
-        ) { Text("폴더 변경", fontWeight = FontWeight.Bold) }
+            modifier = modifier.heightIn(min = 48.dp),
+        )
+    }
+    val rescan: @Composable (Modifier) -> Unit = { modifier ->
         Button(
             onClick = onRescan,
             enabled = !running,
             contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp),
+            modifier = modifier.heightIn(min = 48.dp),
         ) { Text("전체 다시 스캔", fontWeight = FontWeight.Bold) }
+    }
+    if (isCrowded()) {
+        Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            pick(Modifier.fillMaxWidth())
+            rescan(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(modifier = Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            pick(Modifier.weight(1f))
+            rescan(Modifier.weight(1f))
+        }
     }
     Text(
         "전체 다시 스캔은 지운 명함이나 인식에 실패한 사진까지 다시 확인해요.",
@@ -271,7 +279,7 @@ private fun RecheckSection(recheck: RecheckInfo, onStart: () -> Unit, onStop: ()
         if (state is RecheckState.Running) {
             ProgressLine("명함을 다시 확인하는 중", state.processed, state.total, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             Note(UiTexts.RECHECK_RUNNING_NOTE)
-            OutlinedButton(onClick = onStop, modifier = Modifier.align(Alignment.End)) { Text("멈추기") }
+            LineButton("멈추기", onClick = onStop, modifier = Modifier.align(Alignment.End))
         } else {
             if (state is RecheckState.Finished) {
                 Text(
@@ -291,9 +299,35 @@ private fun RecheckSection(recheck: RecheckInfo, onStart: () -> Unit, onStop: ()
             }
         }
         UiTexts.suggestionLabel(recheck.suggestions)?.let { label ->
-            HorizontalDivider()
+            // 앱을 다시 켜면 위에 보여줄 내용이 없을 수 있어요.
+            if (state !is RecheckState.Idle || recheck.remaining > 0) HorizontalDivider()
             SettingRow(title = label, body = "지금 값과 비교하고 고를 수 있어요", onClick = onOpenSuggestions, onClickLabel = "바뀔 값 보기") { Chevron() }
         }
+    }
+}
+
+/** 이름과 값을 양쪽에 놓은 줄. 글자가 커서 한 줄에 들어가지 않으면 값을 아래에 놓아요. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ValueRow(title: String, value: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {}
+            .heightIn(min = 52.dp)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .padding(end = 12.dp)
+                .align(Alignment.CenterVertically),
+        )
+        Box(Modifier.align(Alignment.CenterVertically)) { value() }
     }
 }
 

@@ -125,23 +125,30 @@ internal class CardRechecker(
         val ids = cards.cardIdsToRecheck()
         var failed = 0
         val checked = mutableSetOf<Long>()
+        val suggested = mutableSetOf<Long>()
         for ((index, id) in ids.withIndex()) {
             if (stopRequested) break
             currentCoroutineContext().ensureActive()
             mutableState.value = RecheckState.Running(index, ids.size)
-            if (recheck(id) == Outcome.FAILED) failed++ else checked += id
+            val outcome = recheck(id)
+            if (outcome == Outcome.FAILED) failed++ else checked += id
+            if (outcome == Outcome.SUGGESTED) suggested += id
         }
-        suggestCommonCompanies(checked)
+        suggestCommonCompanies(checked, suggested)
         return RecheckState.Finished(checked.size, failed, stopped = checked.size + failed < ids.size)
     }
 
-    /** 제안을 모두 적용했을 때의 값으로 비교해요. 실패해도 이미 저장한 제안은 그대로예요. */
-    private suspend fun suggestCommonCompanies(checked: Set<Long>) {
+    /**
+     * 제안을 모두 적용했을 때의 값으로 비교해요. 실패해도 이미 저장한 제안은 그대로예요.
+     * 확인하는 동안 사용자가 제안을 모두 저장했거나 그대로 두기로 한 명함([suggested] 중 제안이 없어진 것)에는 다시 제안하지 않아요.
+     */
+    private suspend fun suggestCommonCompanies(checked: Set<Long>, suggested: Set<Long>) {
         if (checked.isEmpty()) return
         try {
             val suggestions = cards.observeSuggestions().first().associate { it.card.id to it.changes }
             val updated = cards.observeCards().first().map { card -> card.withSuggested(suggestions[card.id].orEmpty()) }
-            for (card in updated.filter { it.id in checked }) {
+            val handled = suggested - suggestions.keys
+            for (card in updated.filter { it.id in checked && it.id !in handled }) {
                 val better = CompanyPeers.suggestionFor(card, updated)?.takeIf { it.isStrong } ?: continue
                 cards.saveRecheck(card.id, suggestions[card.id].orEmpty() + (SuggestedField.COMPANY to better.company))
             }

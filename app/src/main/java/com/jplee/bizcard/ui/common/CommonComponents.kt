@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -48,6 +49,7 @@ import java.io.File
 
 /**
  * 앱 내부에 복사된 명함 이미지를 보여줘요. 경로가 없거나 파일을 읽지 못하면 아이콘을 보여줘요.
+ * @param onLoaded 사진을 읽었을 때. 가로를 세로로 나눈 비율을 주고, 크기를 모르면 null이에요.
  * @param onError 파일을 읽지 못했을 때 (상세 화면이 확대 보기를 막는 데 써요)
  */
 @Composable
@@ -57,9 +59,11 @@ fun CardImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     placeholderIconSize: Dp = 24.dp,
+    onLoaded: (ratio: Float?) -> Unit = {},
     onError: () -> Unit = {},
 ) {
     var failed by remember(imagePath) { mutableStateOf(false) }
+    val currentOnLoaded by rememberUpdatedState(onLoaded)
     val currentOnError by rememberUpdatedState(onError)
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest),
@@ -77,6 +81,10 @@ fun CardImage(
                 model = File(imagePath),
                 contentDescription = contentDescription,
                 contentScale = contentScale,
+                onSuccess = { state ->
+                    val size = state.painter.intrinsicSize
+                    currentOnLoaded(if (size.isSpecified && size.width > 0f && size.height > 0f) size.width / size.height else null)
+                },
                 onError = {
                     failed = true
                     currentOnError()

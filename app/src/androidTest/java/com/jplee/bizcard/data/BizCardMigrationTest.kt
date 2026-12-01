@@ -163,6 +163,49 @@ class BizCardMigrationTest {
     }
 
     @Test
+    fun suggestions_disappearWhenUserEditsOrCardIsReadAgain() = runBlocking {
+        val database = BizCardDatabase.create(context, dbName)
+        try {
+            val dao = database.cardDao()
+            val repository = RoomCardRepository(dao, database.importDao(), { context.filesDir })
+            val changes = mapOf(
+                SuggestedField.NAME to "김가산", SuggestedField.COMPANY to "(주)새회사", SuggestedField.JOB_TITLE to "과장",
+            )
+            suspend fun left() = repository.observeSuggestions().first().singleOrNull()?.changes
+
+            val id = repository.insertCard(oldCard.copy(id = 0))
+            repository.saveRecheck(id, changes)
+            assertEquals(changes, left())
+
+            // 메모만 고치거나 즐겨찾기를 바꾸면 제안은 그대로예요.
+            repository.updateCard(repository.getCard(id)!!.copy(memo = "새 메모", updatedAt = 30))
+            repository.setFavorite(id, false)
+            assertEquals(changes, left())
+
+            // 이름을 다른 값으로 고치면 예전 이름 제안이 다시 나타나지 않아요.
+            repository.updateCard(repository.getCard(id)!!.copy(name = "김나산", updatedAt = 40))
+            assertEquals(changes - SuggestedField.NAME, left())
+            assertEquals("김나산", repository.getCard(id)!!.name)
+
+            // 사진을 다시 읽지 않고 값만 정리하면 바뀐 칸의 제안만 지워요.
+            val fields = com.jplee.bizcard.domain.model.ParsedCardFields(name = "김나산", company = "(주)정리한회사")
+            repository.updateOcrFields(id, fields, "원문", null, 50)
+            assertEquals(mapOf(SuggestedField.JOB_TITLE to "과장"), left())
+
+            // 다시 인식하면 예전 제안을 모두 지워요(값이 그대로여도).
+            repository.updateOcrFields(id, fields, "원문", null, 60, CardReview.NONE, BusinessCard.READING_VERSION)
+            assertEquals(null, left())
+            assertEquals(null, dao.suggestion(id))
+            assertEquals("새 메모", repository.getCard(id)!!.memo)
+
+            repository.updateCard(oldCard.copy(id = 999)) // 없는 명함은 아무 일도 하지 않아요.
+            assertEquals(1, repository.cardCount())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun updateOcrColumns_keepsReviewWhenNotGiven() = runBlocking {
         val database = BizCardDatabase.create(context, dbName)
         try {

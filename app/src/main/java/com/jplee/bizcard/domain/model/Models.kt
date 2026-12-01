@@ -96,6 +96,9 @@ enum class SuggestedField { NAME, NAME_EN, COMPANY, DEPARTMENT, JOB_TITLE, ADDRE
  */
 data class CardSuggestion(val card: BusinessCard, val changes: Map<SuggestedField, String>)
 
+/** 등록한 뒤 값이 바뀐 적이 있는지(직접 고침, 다시 인식, 고른 값 저장). 즐겨찾기만 바꾼 것은 들어가지 않아요. */
+val BusinessCard.wasChanged: Boolean get() = updatedAt != createdAt
+
 fun BusinessCard.valueOf(field: SuggestedField): String = when (field) {
     SuggestedField.NAME -> name
     SuggestedField.NAME_EN -> nameEn

@@ -173,6 +173,9 @@ object UiTexts {
 
     const val EMPTY_VALUE = "비어 있음"
 
+    /** 바뀔 값 고르기에서 고친 적이 있는 명함에 붙는 안내 */
+    const val CHANGED_CARD_NOTE = "고친 적이 있는 명함이에요. '모두 선택'에는 들어가지 않으니 필요한 값만 따로 고르세요."
+
     /** 마지막 스캔 시각. 0이면 아직 없음 */
     fun lastScanText(timestamp: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         if (timestamp <= 0L) "아직 스캔하지 않았어요" else dateTimeText(timestamp, zone)
