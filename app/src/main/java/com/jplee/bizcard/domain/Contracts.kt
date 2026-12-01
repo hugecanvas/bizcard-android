@@ -3,16 +3,23 @@ package com.jplee.bizcard.domain
 import android.net.Uri
 import com.jplee.bizcard.domain.model.AppSettings
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardAnalysis
+import com.jplee.bizcard.domain.model.CardReview
+import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
 import com.jplee.bizcard.domain.model.SortOrder
+import com.jplee.bizcard.domain.model.SuggestedField
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 
 /*
  * 모듈 사이의 계약(Contract). 각 담당 모듈은 이 인터페이스를 구현하고,
@@ -23,7 +30,7 @@ import kotlinx.coroutines.flow.flow
 interface CardRepository {
     /**
      * 명함 목록을 관찰해요.
-     * @param query 비어 있으면 전체. 이름/회사/부서/직함/이메일/웹사이트/주소/메모 부분 일치,
+     * @param query 비어 있으면 전체. 이름/영문 이름/회사/부서/직함/이메일/웹사이트/주소/메모 부분 일치,
      *              숫자가 포함되면 하이픈 등을 뺀 전화번호(휴대폰/유선/팩스)도 부분 일치로 찾아요.
      */
     fun observeCards(query: String = "", sortOrder: SortOrder = SortOrder.NAME): Flow<List<BusinessCard>>
@@ -66,9 +73,11 @@ interface CardRepository {
     }
 
     /**
-     * 다시 인식 결과를 저장해요. OCR이 채우는 열(name~address, rawText, imagePath, updatedAt)만 바꾸고
+     * 다시 인식 결과를 저장해요. OCR이 채우는 열(name~address, nameEn, rawText, imagePath, updatedAt)만 바꾸고
      * memo·favorite·createdAt·sourceUri는 그대로 둬요. 명함이 없으면 아무것도 하지 않아요.
      * 어떤 값을 넣을지(빈 OCR 필드는 기존 값 유지 등)는 호출하는 쪽(scan)이 정해서 넘겨요.
+     * @param review 확인이 필요한 칸과 다른 후보(v1.2). null이면 그대로 둬요.
+     * @param readVersion 이 명함을 읽은 인식 규칙 버전(v1.2). null이면 그대로 둬요.
      */
     suspend fun updateOcrFields(
         id: Long,
@@ -76,11 +85,14 @@ interface CardRepository {
         rawText: String,
         imagePath: String?,
         updatedAt: Long = System.currentTimeMillis(),
+        review: CardReview? = null,
+        readVersion: Int? = null,
     ) {
         val card = getCard(id) ?: return
         updateCard(
             card.copy(
                 name = fields.name,
+                nameEn = fields.nameEn,
                 company = fields.company,
                 department = fields.department,
                 jobTitle = fields.jobTitle,
@@ -93,9 +105,48 @@ interface CardRepository {
                 rawText = rawText,
                 imagePath = imagePath,
                 updatedAt = updatedAt,
+                review = review ?: card.review,
+                readVersion = readVersion ?: card.readVersion,
             ),
         )
     }
+
+    /** 확인이 필요한 칸과 다른 후보만 바꿔요(v1.2). */
+    suspend fun setReview(id: Long, review: CardReview) {
+        val card = getCard(id) ?: return
+        updateCard(card.copy(review = review))
+    }
+
+    /*
+     * 저장된 명함 다시 확인(v1.2). 예전 방식으로 읽은 명함을 다시 읽어 찾은 값은 제안으로만 저장하고,
+     * 사용자가 고른 값만 명함에 적용해요. 아래 기본 구현은 테스트 대역 호환용(아무것도 없음)이고 data 구현이 재정의해요.
+     */
+
+    /** 다시 확인할 수 있는 명함: 사진이 있고, 예전 인식 규칙([BusinessCard.READING_VERSION]보다 낮음)으로 읽은 명함 */
+    suspend fun cardIdsToRecheck(): List<Long> = emptyList()
+
+    /** [cardIdsToRecheck]의 수를 관찰해요. */
+    fun observeRecheckCount(): Flow<Int> = flowOf(0)
+
+    /** 아직 고르지 않은 제안을 명함 순서로 관찰해요. 그 사이 명함과 같아진 값은 빼요. */
+    fun observeSuggestions(): Flow<List<CardSuggestion>> = flowOf(emptyList())
+
+    /**
+     * 명함을 다시 읽은 결과를 저장해요. 명함 값은 바꾸지 않고, 다시 확인했다는 표시와 제안만 남겨요.
+     * 명함이 그 사이 지워졌으면 아무것도 하지 않아요.
+     * @param changes 지금 값과 다른 값. 비어 있으면 제안을 남기지 않아요.
+     */
+    suspend fun saveRecheck(cardId: Long, changes: Map<SuggestedField, String>) {}
+
+    /**
+     * 사용자가 고른 제안을 한 트랜잭션으로 명함에 적용하고, 적용한 제안을 지워요. 고르지 않은 칸은 바꾸지 않아요.
+     * @param selected 명함 id별로 적용할 칸
+     * @return 바꾼 칸의 수
+     */
+    suspend fun applySuggestions(selected: Map<Long, Set<SuggestedField>>): Int = 0
+
+    /** 명함은 그대로 두고 남은 제안을 지워요. */
+    suspend fun dismissSuggestions(cardIds: Set<Long>) {}
 
     /** 즐겨찾기 열만 바꿔요. */
     suspend fun setFavorite(id: Long, favorite: Boolean) {
@@ -146,6 +197,13 @@ interface OcrEngine {
 /** OCR 결과 → 명함 필드 (담당: parser, 순수 Kotlin이라 JVM 단위 테스트 가능해야 해요) */
 interface CardParser {
     fun parse(result: OcrResult): ParsedCardFields
+
+    /**
+     * [parse]와 같은 값에, 확인이 필요한 칸과 다른 후보를 더한 결과예요(v1.2).
+     * [CardAnalysis.rereadFields]가 있으면 scan이 같은 사진을 다른 방법으로 더 읽어 두 번 이상 나온 값을 써요.
+     * 기본 구현은 모두 확실한 것으로 봐요.
+     */
+    fun analyze(result: OcrResult): CardAnalysis = CardAnalysis(parse(result))
 
     /**
      * 파서 규칙 버전. 규칙이 바뀌어 이미 저장된 명함도 다시 정리해야 할 때 올려요.
@@ -216,4 +274,18 @@ interface CardScanner {
 
     /** WorkManager 주기 스캔 등록 (앱 시작 시 호출, 중복 등록 안전) */
     fun schedulePeriodicScan()
+
+    /*
+     * 저장된 명함 다시 확인(v1.2). 앱이 켜져 있는 동안 돌고, 명함 값은 바꾸지 않아요.
+     * 찾은 값은 [CardRepository.observeSuggestions]로 보여 주고 사용자가 고른 값만 적용해요.
+     * 기본 구현은 테스트 대역 호환용(아무것도 하지 않음)이에요.
+     */
+
+    val recheckState: StateFlow<RecheckState> get() = MutableStateFlow(RecheckState.Idle)
+
+    /** 예전 방식으로 읽은 명함을 다시 읽기 시작해요(앱 범위). 이미 하고 있으면 아무것도 하지 않아요. */
+    fun startRecheck() {}
+
+    /** 읽고 있던 명함까지만 마치고 멈춰요. 다음에 남은 명함부터 이어서 할 수 있어요. */
+    fun stopRecheck() {}
 }

@@ -7,6 +7,8 @@ package com.jplee.bizcard.domain.model
 data class BusinessCard(
     val id: Long = 0,
     val name: String = "",
+    /** 명함에 적힌 영문 이름(v1.2). 한글 이름으로 바꾼 명함은 원래 영문 이름이 여기에 남아요. */
+    val nameEn: String = "",
     val company: String = "",
     val department: String = "",
     val jobTitle: String = "",
@@ -30,6 +32,10 @@ data class BusinessCard(
     val sourceUri: String? = null,
     /** OCR 원문 전체 텍스트 (검수/재파싱용) */
     val rawText: String = "",
+    /** 인식 결과 중 사용자가 확인하면 좋은 칸과 다른 후보(v1.2). 사용자가 확인하거나 고치면 비워요. */
+    val review: CardReview = CardReview.NONE,
+    /** 이 명함을 마지막으로 읽은 인식 규칙 버전([READING_VERSION]). 0이면 1.1 이하에서 읽었어요(v1.2). */
+    val readVersion: Int = 0,
     val favorite: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
@@ -37,7 +43,80 @@ data class BusinessCard(
     /** 목록/상단바에 보여줄 이름. 이름이 비어 있으면 회사명, 그것도 없으면 기본 문구. */
     val displayName: String
         get() = name.ifBlank { company.ifBlank { "이름 없음" } }
+
+    companion object {
+        /** 지금 앱의 인식 규칙 버전. 이보다 낮은 버전으로 읽은 명함은 "저장된 명함 다시 확인" 대상이에요. */
+        const val READING_VERSION = 3
+    }
 }
+
+/** 사용자가 확인하면 좋은 칸 */
+enum class ReviewField { NAME, COMPANY }
+
+/**
+ * 인식 결과를 얼마나 믿을 수 있는지(v1.2).
+ * @param fields 확인이 필요한 칸
+ * @param nameCandidates 이름 칸의 다른 후보(지금 값은 빼요). 자신 있는 순서예요.
+ * @param companyCandidates 회사 칸의 다른 후보
+ */
+data class CardReview(
+    val fields: Set<ReviewField> = emptySet(),
+    val nameCandidates: List<String> = emptyList(),
+    val companyCandidates: List<String> = emptyList(),
+) {
+    val isNeeded: Boolean get() = fields.isNotEmpty()
+
+    fun candidates(field: ReviewField): List<String> = when (field) {
+        ReviewField.NAME -> nameCandidates
+        ReviewField.COMPANY -> companyCandidates
+    }
+
+    /** 사용자가 [field]를 확인하거나 고른 뒤의 상태. 그 칸의 표시와 후보를 지워요. */
+    fun confirmed(field: ReviewField): CardReview = copy(
+        fields = fields - field,
+        nameCandidates = if (field == ReviewField.NAME) emptyList() else nameCandidates,
+        companyCandidates = if (field == ReviewField.COMPANY) emptyList() else companyCandidates,
+    )
+
+    companion object {
+        val NONE = CardReview()
+
+        /** 칸마다 남길 후보 수 */
+        const val MAX_CANDIDATES = 4
+    }
+}
+
+/** "저장된 명함 다시 확인"에서 바꿀 수 있는 칸(v1.2). 연락처는 규칙이 바뀌지 않아 다루지 않아요. */
+enum class SuggestedField { NAME, NAME_EN, COMPANY, DEPARTMENT, JOB_TITLE, ADDRESS }
+
+/**
+ * 저장된 명함을 지금 방식으로 다시 읽어 찾은, 지금 값과 다른 값(v1.2).
+ * 사용자가 골라서 적용하기 전에는 명함을 바꾸지 않아요.
+ * @param changes 바꿀 칸과 새 값
+ */
+data class CardSuggestion(val card: BusinessCard, val changes: Map<SuggestedField, String>)
+
+fun BusinessCard.valueOf(field: SuggestedField): String = when (field) {
+    SuggestedField.NAME -> name
+    SuggestedField.NAME_EN -> nameEn
+    SuggestedField.COMPANY -> company
+    SuggestedField.DEPARTMENT -> department
+    SuggestedField.JOB_TITLE -> jobTitle
+    SuggestedField.ADDRESS -> address
+}
+
+/** [changes]의 값으로 바꾼 명함. 사용자가 고른 이름·회사는 더 확인할 필요가 없어요. */
+fun BusinessCard.withSuggested(changes: Map<SuggestedField, String>): BusinessCard = copy(
+    name = changes[SuggestedField.NAME] ?: name,
+    nameEn = changes[SuggestedField.NAME_EN] ?: nameEn,
+    company = changes[SuggestedField.COMPANY] ?: company,
+    department = changes[SuggestedField.DEPARTMENT] ?: department,
+    jobTitle = changes[SuggestedField.JOB_TITLE] ?: jobTitle,
+    address = changes[SuggestedField.ADDRESS] ?: address,
+    review = review
+        .let { if (SuggestedField.NAME in changes) it.confirmed(ReviewField.NAME) else it }
+        .let { if (SuggestedField.COMPANY in changes) it.confirmed(ReviewField.COMPANY) else it },
+)
 
 /** OCR 텍스트를 파서가 분석한 결과. 비어 있는 필드는 "" 이에요. */
 data class ParsedCardFields(
@@ -51,7 +130,38 @@ data class ParsedCardFields(
     val email: String = "",
     val website: String = "",
     val address: String = "",
+    /** 영문 이름(v1.2). [name]이 한글이고 같은 사람의 영문 이름도 적혀 있을 때만 있어요. */
+    val nameEn: String = "",
 )
+
+/**
+ * 파서 결과와, 그 결과를 얼마나 믿을 수 있는지(v1.2).
+ * @param review 다시 읽어도 알 수 없어서 사용자가 확인하면 좋은 칸(여러 이름으로 읽히는 영문 이름 등)과 다른 후보
+ * @param rereadFields 글자를 제대로 읽었는지 확실하지 않은 칸. scan이 같은 사진을 다른 방법으로 다시 읽어 비교해요.
+ */
+data class CardAnalysis(
+    val fields: ParsedCardFields,
+    val review: CardReview = CardReview.NONE,
+    val rereadFields: Set<ReviewField> = emptySet(),
+)
+
+/** 축에 맞춘 상자 (원본 이미지 픽셀) */
+data class OcrRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = (right - left).coerceAtLeast(0)
+    val height: Int get() = (bottom - top).coerceAtLeast(0)
+    val centerX: Double get() = (left + right) / 2.0
+    val centerY: Double get() = (top + bottom) / 2.0
+
+    fun union(other: OcrRect) = OcrRect(
+        minOf(left, other.left), minOf(top, other.top), maxOf(right, other.right), maxOf(bottom, other.bottom),
+    )
+}
+
+/**
+ * 줄 안에서 띄어쓰기로 나뉜 낱말 하나와 그 자리(v1.2).
+ * @param glyphs [text]의 글자(Char)마다의 상자. 글자 위치를 모르면 비어 있어요.
+ */
+data class OcrToken(val text: String, val box: OcrRect, val glyphs: List<OcrRect> = emptyList())
 
 /** OCR 엔진 결과의 한 줄. 좌표는 원본 이미지 픽셀 기준이에요. */
 data class OcrLine(
@@ -72,6 +182,12 @@ data class OcrLine(
      * 후보의 신뢰도를 모르면 그 후보 목록이 비어 있고, 모든 후보의 신뢰도를 모르면 전체가 비어 있어요.
      */
     val alternativeConfidences: List<List<Float?>> = emptyList(),
+    /** 낱말과 글자의 자리(v1.2). 이은 값은 띄어쓰기를 빼면 [text]와 같아요. 위치를 모르면 비어 있어요. */
+    val tokens: List<OcrToken> = emptyList(),
+    /** 글자가 놓인 방향(도). 0은 가로쓰기, 90쯤이면 인식기가 위아래 글자를 한 줄로 묶은 거예요(v1.2). */
+    val angle: Float = 0f,
+    /** 줄 전체의 인식 신뢰도(0..1). 모르면 null이에요(v1.2). */
+    val confidence: Float? = null,
 ) {
     val height: Int get() = (bottom - top).coerceAtLeast(0)
     val width: Int get() = (right - left).coerceAtLeast(0)
@@ -151,6 +267,20 @@ enum class ScanFailure {
 
     /** 예상하지 못한 오류 → 다시 시도 */
     UNEXPECTED,
+}
+
+/** 저장된 명함 다시 확인의 진행 상태(v1.2) */
+sealed interface RecheckState {
+    data object Idle : RecheckState
+
+    data class Running(val processed: Int, val total: Int) : RecheckState
+
+    /**
+     * @param checked 다시 읽은 명함 수
+     * @param failed 사진을 읽지 못한 명함 수(다음에 다시 시도할 수 있어요)
+     * @param stopped 중간에 멈췄는지. 남은 명함은 다음에 이어서 해요.
+     */
+    data class Finished(val checked: Int, val failed: Int, val stopped: Boolean) : RecheckState
 }
 
 sealed interface ScanState {

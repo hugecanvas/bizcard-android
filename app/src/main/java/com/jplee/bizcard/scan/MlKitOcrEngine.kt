@@ -30,6 +30,7 @@ import kotlin.coroutines.resumeWithException
  * - [recognize](OcrEngine 계약)는 한국어 인식기로 한 번만 읽어요(1.0.0과 같아요).
  * - 스캔은 [staged]로 두 단계로 읽어요(v1.1): 한국어로 읽은 비트맵을 들고 있다가, 파서가 원하면 같은 비트맵을
  *   중국어 인식기로 읽어 줄마다 후보를 붙여요([AlternativeReadings]). 한국어 줄 글자는 바꾸지 않아요. 흐름은 [TwoStageReader].
+ * - 이름이나 회사가 확실하지 않으면 같은 비트맵의 크기를 바꿔 한국어로 더 읽어요(v1.2, [RereadVariant]).
  * - 중국어 인식기는 처음 필요할 때 만들고 재사용해요. 만들지 못하면 이번 실행에서는 다시 시도하지 않아요.
  * - 줄 좌표는 회전 보정된 원본 이미지 픽셀 기준으로 되돌려 담아요 (OcrResult.imageWidth/Height와 같은 좌표계).
  * - content:// 와 file:// URI 모두 지원해요.
@@ -120,6 +121,25 @@ class MlKitOcrEngine(context: Context) : OcrEngine {
             AlternativePass(OcrResults.build(lines, frame, attachment), chineseMs, attachment.stats)
         }
 
+        override suspend fun reread(variant: RereadVariant): OcrResult = withContext(Dispatchers.IO) {
+            synchronized(lock) { check(!closed) { "이미 닫은 이미지예요" } }
+            val (width, height) = variant.size(bitmap.width, bitmap.height)
+            val resized = Bitmap.createScaledBitmap(bitmap, width.coerceAtLeast(1), height.coerceAtLeast(1), true)
+            val text = try {
+                recognizer.process(InputImage.fromBitmap(resized, 0)).await()
+            } catch (e: CancellationException) {
+                // ML Kit이 아직 비트맵을 읽고 있을 수 있어 recycle 하지 않고 GC에 맡겨요(크기가 같으면 원래 비트맵이에요).
+                synchronized(lock) { abandoned = true }
+                throw e
+            } catch (e: Throwable) {
+                if (resized !== bitmap) resized.recycle()
+                throw e
+            }
+            val resizedFrame = frame.copy(bitmapWidth = resized.width, bitmapHeight = resized.height)
+            if (resized !== bitmap) resized.recycle()
+            OcrResults.build(koreanTextLines(text), resizedFrame)
+        }
+
         override fun close() {
             synchronized(lock) {
                 if (closed) return
@@ -156,7 +176,14 @@ class MlKitOcrEngine(context: Context) : OcrEngine {
         Log.w(TAG, "한국어 글자 위치 읽기 실패, 줄 단위로만 써요", e)
         text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
             val value = line.text.trim()
-            if (value.isEmpty()) null else OcrTextLine(value, boxOf(line.boundingBox, line.cornerPoints), emptyList())
+            if (value.isEmpty()) return@mapNotNull null
+            OcrTextLine(
+                text = value,
+                box = boxOf(line.boundingBox, line.cornerPoints),
+                words = emptyList(),
+                angle = angleOf(line.angle),
+                confidence = confidenceOf(line.confidence),
+            )
         }
     }
 
@@ -184,6 +211,7 @@ class MlKitOcrEngine(context: Context) : OcrEngine {
                         symbols = if (symbols.any { it == null }) emptyList() else symbols.filterNotNull(),
                     )
                 },
+                angle = angleOf(line.angle),
             )
         }
 
@@ -195,6 +223,9 @@ class MlKitOcrEngine(context: Context) : OcrEngine {
 
         /** ML Kit 신뢰도(0..1). 값이 없거나(0, NaN) 범위를 벗어나면 null/잘라내기 */
         fun confidenceOf(value: Float): Float? = if (value.isNaN() || value <= 0f) null else value.coerceAtMost(1f)
+
+        /** ML Kit 줄 기울기(도, 시계 방향). 값이 없으면 0 */
+        fun angleOf(value: Float): Float = if (value.isNaN()) 0f else value
     }
 }
 

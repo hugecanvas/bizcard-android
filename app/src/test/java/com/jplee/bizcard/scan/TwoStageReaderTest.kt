@@ -4,6 +4,7 @@ import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.scan.TwoStageReader.Stage
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -205,6 +206,76 @@ class TwoStageReaderTest {
             // 기대한 동작
         }
         assertTrue(warnings.isEmpty())
+    }
+
+    // ---------- 다시 읽기(v1.2) ----------
+
+    /** 다시 읽은 글자나 실패를 정해 둔 가짜 이미지 */
+    private class RereadPass(text: String, private val textOf: (RereadVariant) -> String) : KoreanPass {
+        override val result = OcrResult(text, text.lines().map { OcrLine(it) })
+        override val elapsedMs = 0L
+        val calls = mutableListOf<RereadVariant>()
+        override suspend fun readAlternatives(): AlternativePass = throw IllegalStateException("부르지 않아요")
+        override suspend fun reread(variant: RereadVariant): OcrResult {
+            calls += variant
+            val text = textOf(variant)
+            return OcrResult(text, text.lines().map { OcrLine(it) })
+        }
+        override fun close() {}
+    }
+
+    private val unsureName = UnsureParser(ReviewField.NAME)
+
+    @Test
+    fun `확실하지 않은 칸이 있으면 모든 방법으로 다시 읽어 비교해요`() = runTest {
+        val pass = RereadPass("김가\n010 0000 1234") { "김가상\n010 0000 9999" }
+
+        val reading = reader(unsureName).read(pass)
+
+        assertEquals(RereadVariant.entries, pass.calls)
+        assertEquals("김가상", reading.fields.name)
+        assertEquals("010 0000 1234", reading.fields.mobile) // 연락처는 기본 읽기 값이에요.
+        assertEquals("김가\n010 0000 1234", reading.rawText)
+        assertEquals(2, reading.rereads)
+        assertFalse(reading.review.isNeeded)
+        assertTrue(infos.any { "2번 다시 읽음" in it })
+    }
+
+    @Test
+    fun `확실하면 다시 읽지 않고, 스위치를 끄면 읽지 않고 확인만 부탁해요`() = runTest {
+        val sure = RereadPass("김가상") { "다른 이름" }
+        assertEquals(0, reader(SimpleParser).read(sure).rereads)
+        assertTrue(sure.calls.isEmpty())
+
+        val pass = RereadPass("김가상") { "김가" }
+        val off = TwoStageReader(unsureName, rereadEnabled = false).read(pass)
+        assertTrue(pass.calls.isEmpty())
+        assertEquals("김가상", off.fields.name)
+        assertEquals(setOf(ReviewField.NAME), off.review.fields)
+    }
+
+    @Test
+    fun `다시 읽기 일부가 실패하면 나머지로 비교하고, 모두 실패하면 기본 읽기를 쓰고 확인을 부탁해요`() = runTest {
+        val partly = RereadPass("김가상") { if (it == RereadVariant.NARROW) throw OutOfMemoryError("테스트") else "김가상" }
+        val first = reader(unsureName).read(partly)
+        assertEquals(1, first.rereads)
+        assertFalse("두 번 같으면 믿어요", first.review.isNeeded)
+        assertEquals(1, warnings.size)
+
+        val failed = reader(unsureName).read(RereadPass("김가상") { throw IllegalStateException("테스트") })
+        assertEquals("김가상", failed.fields.name)
+        assertEquals(setOf(ReviewField.NAME), failed.review.fields)
+        assertFalse("로그에 글자를 남기지 않아요", (infos + warnings.map { it.first }).any { "김가상" in it })
+    }
+
+    @Test
+    fun `다시 읽는 중 취소는 다시 던져요`() = runTest {
+        try {
+            reader(unsureName).read(RereadPass("김가상") { throw CancellationException("취소") })
+            fail("취소가 전파되어야 해요")
+        } catch (e: CancellationException) {
+            // 기대한 동작
+        }
     }
 
     @Test

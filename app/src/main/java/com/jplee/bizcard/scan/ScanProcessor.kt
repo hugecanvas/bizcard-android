@@ -3,13 +3,17 @@ package com.jplee.bizcard.scan
 import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.ScanSummary
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.cancellation.CancellationException
 
 /** 명함 폴더에서 찾은 이미지 파일 하나 (SAF document) */
@@ -80,6 +84,10 @@ internal class ScanProcessor(
 ) {
 
     private val reader = TwoStageReader(cardParser, alternativesEnabled, info = info, warn = log)
+    private val companyChecker = CompanyChecker(cardRepository, log)
+
+    /** 스캔·다시 인식·다시 확인이 겹쳐도 사진은 한 번에 한 장만 읽어요(메모리와 속도). */
+    private val imageLock = Mutex()
 
     enum class Outcome {
         IMPORTED,
@@ -157,6 +165,7 @@ internal class ScanProcessor(
         var failed = 0
         var stopped = false
         val total = plan.toProcess.size
+        companyChecker.reset()
         for ((index, file) in plan.toProcess.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (!stillCurrent(isStillCurrent)) {
@@ -214,7 +223,7 @@ internal class ScanProcessor(
             val timestamp = now()
             val cardId = try {
                 cardRepository.registerScannedCard(
-                    card = newCard(fields, reading.rawText, file.key, imagePath, timestamp),
+                    card = newCard(fields, reading.review, reading.rawText, file.key, imagePath, timestamp),
                     record = importRecord(file, cardId = null, status = ImportStatus.IMPORTED, at = timestamp),
                 )
             } catch (e: CancellationException) {
@@ -225,6 +234,7 @@ internal class ScanProcessor(
                 throw e
             }
             discardCopyIfReused(cardId, imagePath)
+            companyChecker.onRegistered(cardId)
             Outcome.IMPORTED
         } catch (e: CancellationException) {
             throw e
@@ -286,12 +296,16 @@ internal class ScanProcessor(
 
     private fun newCard(
         fields: ParsedCardFields,
+        review: CardReview,
         rawText: String,
         sourceKey: String,
         imagePath: String,
         timestamp: Long,
     ) = BusinessCard(
         name = fields.name,
+        nameEn = fields.nameEn,
+        review = review,
+        readVersion = BusinessCard.READING_VERSION,
         company = fields.company,
         department = fields.department,
         jobTitle = fields.jobTitle,
@@ -334,6 +348,8 @@ internal class ScanProcessor(
                     rawText = reading.rawText,
                     imagePath = restoredPath ?: card.imagePath,
                     updatedAt = now(),
+                    review = reviewAfterReprocess(card, reading),
+                    readVersion = BusinessCard.READING_VERSION,
                 )
             } catch (e: Throwable) {
                 // 취소 시점에는 저장이 끝났을 수도 있어 사본을 남겨요(남으면 고아 정리에서 지워요).
@@ -347,6 +363,42 @@ internal class ScanProcessor(
             log("명함 다시 인식 실패: id=$cardId", e)
             false
         }
+    }
+
+    /**
+     * 저장된 명함을 지금 방식으로 다시 읽어, 지금 값과 다른 값을 제안으로만 저장해요([RecheckRules], v1.2).
+     * 명함 값·원문·사본은 바꾸지 않아요. 사진을 읽지 못하면 표시를 남기지 않고 FAILED예요(다음에 다시 시도).
+     */
+    suspend fun recheck(cardId: Long): CardRechecker.Outcome {
+        return try {
+            // 그 사이 지워진 명함은 할 일이 없어요.
+            val card = cardRepository.getCard(cardId) ?: return CardRechecker.Outcome.UNCHANGED
+            val originalUri = card.sourceUri?.takeIf { it.isNotBlank() }?.let { originalOrNull(it) }
+            val copyUri = card.imagePath?.takeIf { it.isNotBlank() }?.let { images.fileUriOf(it) }
+            val reading = readFirst(listOfNotNull(originalUri, copyUri), cardId) ?: return CardRechecker.Outcome.FAILED
+            val fields = ScanRules.normalized(reading.fields)
+            val changes = if (ScanRules.isNotACard(reading.rawText, fields)) {
+                emptyMap()
+            } else {
+                // 읽는 동안 사용자가 고쳤을 수 있어 저장하기 직전의 값과 비교해요.
+                RecheckRules.changes(cardRepository.getCard(cardId) ?: card, fields, reading.review)
+            }
+            cardRepository.saveRecheck(cardId, changes)
+            if (changes.isEmpty()) CardRechecker.Outcome.UNCHANGED else CardRechecker.Outcome.SUGGESTED
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            log("저장된 명함 다시 확인 실패: id=$cardId", e)
+            CardRechecker.Outcome.FAILED
+        }
+    }
+
+    /** 다시 인식에서 읽지 못해 기존 값을 둔 칸은 확인이 필요하다고 표시하지 않아요(사용자가 넣은 값일 수 있어요). */
+    private fun reviewAfterReprocess(card: BusinessCard, reading: CardReading): CardReview {
+        var review = reading.review
+        if (reading.fields.name.isBlank() && card.name.isNotBlank()) review = review.confirmed(ReviewField.NAME)
+        if (reading.fields.company.isBlank() && card.company.isNotBlank()) review = review.confirmed(ReviewField.COMPANY)
+        return review
     }
 
     private suspend fun originalOrNull(key: String): String? = try {
@@ -369,10 +421,10 @@ internal class ScanProcessor(
     }
 
     /** 이미지 하나를 읽고 파싱해요(2단계 포함). 읽기 실패·1단계 파싱 실패는 던져요. */
-    private suspend fun readCard(imageUri: String): CardReading {
+    private suspend fun readCard(imageUri: String): CardReading = imageLock.withLock {
         val pass = ocr.readKorean(imageUri)
         try {
-            return reader.read(pass)
+            reader.read(pass)
         } finally {
             pass.close()
         }
@@ -382,7 +434,7 @@ internal class ScanProcessor(
      * 차례대로 읽어 첫 번째로 읽힌 이미지의 결과를 돌려줘요. 이미지 읽기(디코드·한국어 인식)가 실패하면 다음 이미지로,
      * 파싱이 실패하면 던져요(다른 이미지로 다시 해도 같은 파서라서요). 모두 못 읽으면 null
      */
-    private suspend fun readFirst(sources: List<String>, cardId: Long): CardReading? {
+    private suspend fun readFirst(sources: List<String>, cardId: Long): CardReading? = imageLock.withLock {
         for (source in sources) {
             val pass = try {
                 ocr.readKorean(source)
@@ -393,12 +445,12 @@ internal class ScanProcessor(
                 continue
             }
             try {
-                return reader.read(pass)
+                return@withLock reader.read(pass)
             } finally {
                 pass.close()
             }
         }
-        return null
+        null
     }
 
     /**

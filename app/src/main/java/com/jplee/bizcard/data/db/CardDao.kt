@@ -7,6 +7,8 @@ import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.SuggestedField
+import com.jplee.bizcard.domain.model.withSuggested
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -18,7 +20,7 @@ abstract class CardDao {
     /**
      * 통합 검색. 패턴은 모두 `%...%` 형태이고 LIKE 이스케이프 문자는 `\` 예요
      * ([com.jplee.bizcard.data.SearchText.containsPattern]).
-     * @param text 일반 텍스트 패턴 (이름/회사/부서/직함/이메일/웹사이트/주소/메모, ASCII 대소문자 무시)
+     * @param text 일반 텍스트 패턴 (이름/영문 이름/회사/부서/직함/이메일/웹사이트/주소/메모, ASCII 대소문자 무시)
      * @param digits 전화번호 숫자 패턴, 없으면 null
      * @param initials 초성 패턴, 없으면 null
      */
@@ -26,6 +28,7 @@ abstract class CardDao {
         """
         SELECT * FROM cards
         WHERE name LIKE :text ESCAPE '\'
+           OR nameEn LIKE :text ESCAPE '\'
            OR company LIKE :text ESCAPE '\'
            OR department LIKE :text ESCAPE '\'
            OR jobTitle LIKE :text ESCAPE '\'
@@ -96,20 +99,28 @@ abstract class CardDao {
         return id
     }
 
-    /** 다시 인식 결과 저장: OCR이 채우는 열과 검색 보조 열만 바꿔요(메모·즐겨찾기·createdAt·sourceUri는 그대로). */
+    /**
+     * 다시 인식 결과 저장: OCR이 채우는 열과 검색 보조 열만 바꿔요(메모·즐겨찾기·createdAt·sourceUri는 그대로).
+     * 확인이 필요한 칸·후보·읽은 버전은 null이면 그대로 둬요.
+     */
     @Query(
         """
         UPDATE cards SET
-            name = :name, company = :company, department = :department, jobTitle = :jobTitle,
+            name = :name, nameEn = :nameEn, company = :company, department = :department, jobTitle = :jobTitle,
             mobile = :mobile, phone = :phone, fax = :fax, email = :email, website = :website, address = :address,
             rawText = :rawText, imagePath = :imagePath, updatedAt = :updatedAt,
-            searchDigits = :searchDigits, searchInitials = :searchInitials
+            searchDigits = :searchDigits, searchInitials = :searchInitials,
+            reviewFields = COALESCE(:reviewFields, reviewFields),
+            nameCandidates = COALESCE(:nameCandidates, nameCandidates),
+            companyCandidates = COALESCE(:companyCandidates, companyCandidates),
+            readVersion = COALESCE(:readVersion, readVersion)
         WHERE id = :id
         """,
     )
     abstract suspend fun updateOcrColumns(
         id: Long,
         name: String,
+        nameEn: String,
         company: String,
         department: String,
         jobTitle: String,
@@ -124,9 +135,76 @@ abstract class CardDao {
         updatedAt: Long,
         searchDigits: String,
         searchInitials: String,
+        reviewFields: String?,
+        nameCandidates: String?,
+        companyCandidates: String?,
+        readVersion: Int?,
     ): Int
 
     /** 즐겨찾기 열만 바꿔요. */
     @Query("UPDATE cards SET favorite = :favorite WHERE id = :id")
     abstract suspend fun updateFavorite(id: Long, favorite: Boolean): Int
+
+    /** 확인이 필요한 칸과 후보만 바꿔요. */
+    @Query(
+        "UPDATE cards SET reviewFields = :reviewFields, nameCandidates = :nameCandidates, " +
+            "companyCandidates = :companyCandidates WHERE id = :id",
+    )
+    abstract suspend fun updateReview(id: Long, reviewFields: String, nameCandidates: String, companyCandidates: String): Int
+
+    // ── 저장된 명함 다시 확인 ──
+
+    @Query("SELECT id FROM cards WHERE readVersion < :version AND (imagePath IS NOT NULL OR sourceUri IS NOT NULL) ORDER BY id")
+    abstract suspend fun idsReadBefore(version: Int): List<Long>
+
+    @Query("SELECT COUNT(*) FROM cards WHERE readVersion < :version AND (imagePath IS NOT NULL OR sourceUri IS NOT NULL)")
+    abstract fun observeCountReadBefore(version: Int): Flow<Int>
+
+    @Transaction
+    @Query("SELECT * FROM card_suggestions ORDER BY cardId")
+    abstract fun observeSuggestions(): Flow<List<SuggestionWithCard>>
+
+    @Query("SELECT * FROM card_suggestions WHERE cardId = :cardId")
+    abstract suspend fun suggestion(cardId: Long): SuggestionEntity?
+
+    @Upsert
+    abstract suspend fun upsertSuggestion(suggestion: SuggestionEntity)
+
+    @Query("DELETE FROM card_suggestions WHERE cardId = :cardId")
+    abstract suspend fun deleteSuggestion(cardId: Long): Int
+
+    @Query("UPDATE cards SET readVersion = :version WHERE id = :id")
+    abstract suspend fun updateReadVersion(id: Long, version: Int): Int
+
+    /** 다시 확인했다는 표시와 제안을 함께 저장해요. 명함 값은 바꾸지 않아요. 그 사이 지워진 명함이면 아무것도 하지 않아요. */
+    @Transaction
+    open suspend fun saveRecheck(cardId: Long, suggestion: SuggestionEntity?, version: Int) {
+        if (updateReadVersion(cardId, version) == 0) return
+        if (suggestion == null) deleteSuggestion(cardId) else upsertSuggestion(suggestion)
+    }
+
+    /**
+     * 고른 제안만 명함에 적용하고 그 제안을 지워요(모두 한 트랜잭션). 고르지 않은 칸과 제안은 그대로예요.
+     * @return 바꾼 칸의 수
+     */
+    @Transaction
+    open suspend fun applySuggestions(selected: Map<Long, Set<SuggestedField>>, now: Long): Int {
+        var applied = 0
+        for ((cardId, fields) in selected) {
+            val changes = suggestion(cardId)?.changes() ?: continue
+            val card = getById(cardId)?.toDomain() ?: continue
+            val chosen = changes.filterKeys { it in fields }
+            if (chosen.isEmpty()) continue
+            update(card.withSuggested(chosen).copy(updatedAt = now).toEntity())
+            val rest = suggestionEntity(cardId, changes - chosen.keys)
+            if (rest == null) deleteSuggestion(cardId) else upsertSuggestion(rest)
+            applied += chosen.size
+        }
+        return applied
+    }
+
+    @Transaction
+    open suspend fun deleteSuggestions(cardIds: Set<Long>) {
+        cardIds.forEach { deleteSuggestion(it) }
+    }
 }

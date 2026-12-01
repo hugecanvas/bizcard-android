@@ -1,6 +1,7 @@
 package com.jplee.bizcard.parser
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.jplee.bizcard.domain.CompanyNames
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -71,6 +72,21 @@ class KoreanCardParserDeviceTest {
     @Test
     fun ruleCasesParseOnDevice() {
         assertNoMismatch(ParserCases.rules)
+    }
+
+    @Test
+    fun layoutCasesParseOnDevice() {
+        // 글자 위치로 이름을 다시 잇기, 이름과 회사 함께 고르기, 영문 이름(v1.2)
+        assertNoMismatch(ParserCases.layoutCases)
+    }
+
+    @Test
+    fun nameAndCompanyRulesOnDevice() {
+        assertEquals("홍길동", RomanNames.toHangul("Hong, Gil-Dong").first().hangul)
+        assertTrue(RomanNames.toHangul("John Smith").isEmpty())
+        assertTrue(EnglishAddress.isKorean("12, Teheran-ro 5-gil, Gangnam-gu, Seoul"))
+        assertTrue(!EnglishAddress.isKorean("12 Sample Street, Example City, USA"))
+        assertEquals("가상전기", CompanyNames.key("(주)가상 전기 Co., Ltd."))
     }
 
     @Test

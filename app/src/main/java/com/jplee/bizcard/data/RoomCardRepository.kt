@@ -2,15 +2,21 @@ package com.jplee.bizcard.data
 
 import com.jplee.bizcard.data.db.CardDao
 import com.jplee.bizcard.data.db.ImportDao
+import com.jplee.bizcard.data.db.candidatesColumn
+import com.jplee.bizcard.data.db.fieldsColumn
 import com.jplee.bizcard.data.db.preparedForInsert
 import com.jplee.bizcard.data.db.preparedForUpdate
+import com.jplee.bizcard.data.db.suggestionEntity
 import com.jplee.bizcard.data.db.toDomain
 import com.jplee.bizcard.data.db.toEntity
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
+import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.domain.model.SortOrder
+import com.jplee.bizcard.domain.model.SuggestedField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -86,10 +92,13 @@ class RoomCardRepository(
         rawText: String,
         imagePath: String?,
         updatedAt: Long,
+        review: CardReview?,
+        readVersion: Int?,
     ) {
         cardDao.updateOcrColumns(
             id = id,
             name = fields.name,
+            nameEn = fields.nameEn,
             company = fields.company,
             department = fields.department,
             jobTitle = fields.jobTitle,
@@ -104,8 +113,40 @@ class RoomCardRepository(
             updatedAt = if (updatedAt > 0) updatedAt else clock(),
             searchDigits = SearchText.searchDigits(fields.mobile, fields.phone, fields.fax),
             searchInitials = SearchText.searchInitials(fields.name, fields.company),
+            reviewFields = review?.fieldsColumn(),
+            nameCandidates = review?.let { candidatesColumn(it.nameCandidates) },
+            companyCandidates = review?.let { candidatesColumn(it.companyCandidates) },
+            readVersion = readVersion,
         )
     }
+
+    /** 확인이 필요한 칸과 후보 열만 UPDATE해요. */
+    override suspend fun setReview(id: Long, review: CardReview) {
+        cardDao.updateReview(
+            id = id,
+            reviewFields = review.fieldsColumn(),
+            nameCandidates = candidatesColumn(review.nameCandidates),
+            companyCandidates = candidatesColumn(review.companyCandidates),
+        )
+    }
+
+    override suspend fun cardIdsToRecheck(): List<Long> = cardDao.idsReadBefore(BusinessCard.READING_VERSION)
+
+    override fun observeRecheckCount(): Flow<Int> =
+        cardDao.observeCountReadBefore(BusinessCard.READING_VERSION).distinctUntilChanged()
+
+    override fun observeSuggestions(): Flow<List<CardSuggestion>> = cardDao.observeSuggestions()
+        .map { rows -> rows.mapNotNull { it.toDomain() } }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+
+    override suspend fun saveRecheck(cardId: Long, changes: Map<SuggestedField, String>) =
+        cardDao.saveRecheck(cardId, suggestionEntity(cardId, changes), BusinessCard.READING_VERSION)
+
+    override suspend fun applySuggestions(selected: Map<Long, Set<SuggestedField>>): Int =
+        cardDao.applySuggestions(selected, clock())
+
+    override suspend fun dismissSuggestions(cardIds: Set<Long>) = cardDao.deleteSuggestions(cardIds)
 
     /** 즐겨찾기 열만 UPDATE해요. */
     override suspend fun setFavorite(id: Long, favorite: Boolean) {

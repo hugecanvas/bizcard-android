@@ -53,6 +53,10 @@ internal class ContactReader {
         val fax: String,
         val email: String,
         val website: String,
+        /** 찾은 메일 주소 모두. 이름·회사를 고를 때 아이디와 도메인을 참고해요(v1.2). */
+        val emails: List<String>,
+        /** 찾은 웹 주소 모두(v1.2) */
+        val sites: List<String>,
     )
 
     private class Site(val value: String, val explicit: Boolean, val alone: Boolean)
@@ -136,7 +140,15 @@ internal class ContactReader {
             val host = s.value.substringBefore('/')
             s.explicit || host == emailDomain || s.alone && host.substringBefore('.').length >= 3
         }
-        return Result(mobile, phone.ifEmpty { spare }, fax, email, site?.value.orEmpty())
+        return Result(
+            mobile = mobile,
+            phone = phone.ifEmpty { spare },
+            fax = fax,
+            email = email,
+            website = site?.value.orEmpty(),
+            emails = emails.ifEmpty { listOf(email).filter(String::isNotEmpty) },
+            sites = sites.map { it.value },
+        )
     }
 
     private fun assign(rawLabel: String, number: String) {

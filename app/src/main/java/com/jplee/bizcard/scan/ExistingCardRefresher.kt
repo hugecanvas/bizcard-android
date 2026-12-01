@@ -193,6 +193,7 @@ internal class ExistingCardRefresher(
 
         fun fieldsOf(card: BusinessCard) = ParsedCardFields(
             name = card.name,
+            nameEn = card.nameEn,
             company = card.company,
             department = card.department,
             jobTitle = card.jobTitle,
@@ -221,6 +222,7 @@ internal class ExistingCardRefresher(
                 if (old.isNotBlank()) old else text(old, new, newNormalized)
             return ParsedCardFields(
                 name = text(existing.name, refined.name, normalized.name),
+                nameEn = existing.nameEn,
                 company = text(existing.company, refined.company, normalized.company),
                 department = text(existing.department, refined.department, normalized.department),
                 jobTitle = text(existing.jobTitle, refined.jobTitle, normalized.jobTitle),

@@ -1,13 +1,22 @@
 package com.jplee.bizcard.data
 
 import com.jplee.bizcard.data.db.ImportEntity
+import com.jplee.bizcard.data.db.SuggestionWithCard
+import com.jplee.bizcard.data.db.candidatesColumn
+import com.jplee.bizcard.data.db.changes
 import com.jplee.bizcard.data.db.preparedForInsert
 import com.jplee.bizcard.data.db.preparedForUpdate
+import com.jplee.bizcard.data.db.suggestionEntity
 import com.jplee.bizcard.data.db.toDomain
 import com.jplee.bizcard.data.db.toEntity
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
+import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.ReviewField
+import com.jplee.bizcard.domain.model.SuggestedField
+import com.jplee.bizcard.domain.model.withSuggested
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -32,6 +41,9 @@ class EntityMappersTest {
         favorite = true,
         createdAt = 1_000L,
         updatedAt = 2_000L,
+        nameEn = "Kim Gasang",
+        review = CardReview(setOf(ReviewField.NAME, ReviewField.COMPANY), listOf("김가산", "김기상"), listOf("샘플테그")),
+        readVersion = BusinessCard.READING_VERSION,
     )
 
     @Test
@@ -44,6 +56,41 @@ class EntityMappersTest {
     @Test
     fun cardRoundTrip_preservesAllFields() {
         assertEquals(sample, sample.toEntity().toDomain())
+    }
+
+    @Test
+    fun cardEntity_ignoresUnknownReviewFieldsAndBlankCandidates() {
+        val entity = sample.toEntity().copy(reviewFields = "NAME,SOMETHING_NEW,", nameCandidates = "\n김가산\n", companyCandidates = "")
+        assertEquals(CardReview(setOf(ReviewField.NAME), listOf("김가산")), entity.toDomain().review)
+        assertEquals("", sample.copy(review = CardReview.NONE).toEntity().reviewFields)
+        assertEquals("가 나", candidatesColumn(listOf("가\n나")))
+    }
+
+    @Test
+    fun suggestion_keepsOnlyFilledFields() {
+        assertEquals(null, suggestionEntity(7, emptyMap()))
+        assertEquals(null, suggestionEntity(7, mapOf(SuggestedField.NAME to " ")))
+        val changes = mapOf(SuggestedField.NAME to "김가산", SuggestedField.JOB_TITLE to "과장")
+        assertEquals(changes, suggestionEntity(7, changes)!!.changes())
+    }
+
+    @Test
+    fun suggestionWithCard_dropsValuesAlreadyApplied() {
+        val changes = mapOf(SuggestedField.NAME to "김가상", SuggestedField.COMPANY to "(주)새회사")
+        val row = SuggestionWithCard(suggestionEntity(7, changes)!!, sample.toEntity())
+        assertEquals(CardSuggestion(sample, mapOf(SuggestedField.COMPANY to "(주)새회사")), row.toDomain())
+        val same = SuggestionWithCard(suggestionEntity(7, mapOf(SuggestedField.NAME to "김가상"))!!, sample.toEntity())
+        assertEquals(null, same.toDomain())
+    }
+
+    @Test
+    fun withSuggested_changesOnlyChosenFieldsAndConfirmsThem() {
+        val changed = sample.withSuggested(mapOf(SuggestedField.NAME to "김가산"))
+        assertEquals(
+            sample.copy(name = "김가산", review = CardReview(setOf(ReviewField.COMPANY), companyCandidates = listOf("샘플테그"))),
+            changed,
+        )
+        assertEquals(sample, sample.withSuggested(emptyMap()))
     }
 
     @Test

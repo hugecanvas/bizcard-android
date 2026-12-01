@@ -59,8 +59,16 @@ internal data class OcrWord(val glyphs: List<OcrGlyph>) {
  * @param text 인식기가 준 줄 글자(앞뒤 공백 제거). 결과(OcrLine.text)에는 늘 이 값이 그대로 나가요.
  * @param box 줄 상자. 인식기가 주지 않았으면 null
  * @param words 글자 위치까지 아는 낱말들. 위치를 모르는 글자가 있으면 비어 있어요(그 줄에는 합친 읽기를 만들지 않아요).
+ * @param angle 글자가 놓인 방향(도). 위아래 글자를 한 줄로 잘못 묶은 줄은 90에 가까워요.
+ * @param confidence 줄 전체의 신뢰도. 모르면 null
  */
-internal data class OcrTextLine(val text: String, val box: OcrBox?, val words: List<OcrWord>) {
+internal data class OcrTextLine(
+    val text: String,
+    val box: OcrBox?,
+    val words: List<OcrWord>,
+    val angle: Float = 0f,
+    val confidence: Float? = null,
+) {
     /** 낱말을 한 칸 띄어 이었을 때 [text]와 같아서 글자 단위로 다시 만들어도 원문이 바뀌지 않는지 */
     val hasGlyphGeometry: Boolean
         get() = words.isNotEmpty() && words.all { it.glyphs.isNotEmpty() } &&
@@ -130,10 +138,13 @@ internal object OcrLineBuilder {
         lineBox: OcrBox?,
         lineConfidence: Float?,
         elements: List<RawElement>,
+        angle: Float = 0f,
     ): OcrTextLine {
         val text = lineText.trim()
         val glyphLists = elements.map { element -> glyphsOf(element, lineConfidence) }
-        if (elements.isEmpty() || glyphLists.any { it == null }) return OcrTextLine(text, lineBox, emptyList())
+        if (elements.isEmpty() || glyphLists.any { it == null }) {
+            return OcrTextLine(text, lineBox, emptyList(), angle, lineConfidence)
+        }
 
         val startsWord = wordStarts(text, elements.map { it.text })
         val words = mutableListOf<MutableList<OcrGlyph>>()
@@ -141,7 +152,7 @@ internal object OcrLineBuilder {
             if (index == 0 || startsWord[index] || words.isEmpty()) words += mutableListOf<OcrGlyph>()
             words.last() += glyphs!!
         }
-        return OcrTextLine(text, lineBox, words.map { OcrWord(it) })
+        return OcrTextLine(text, lineBox, words.map { OcrWord(it) }, angle, lineConfidence)
     }
 
     private fun glyphsOf(element: RawElement, lineConfidence: Float?): List<OcrGlyph>? {

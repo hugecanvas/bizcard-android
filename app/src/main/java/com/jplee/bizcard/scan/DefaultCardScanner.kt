@@ -15,6 +15,7 @@ import com.jplee.bizcard.domain.CardScanner
 import com.jplee.bizcard.domain.FolderManager
 import com.jplee.bizcard.domain.OcrEngine
 import com.jplee.bizcard.domain.SettingsRepository
+import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanFailure
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
@@ -81,6 +82,21 @@ internal class DefaultCardScanner(
             controller.performScan(force)
         },
     )
+
+    /** 저장된 명함 다시 확인(v1.2). 사용자가 시작할 때만 돌아요. */
+    private val rechecker = CardRechecker(
+        scope = scope,
+        cards = cardRepository,
+        recheck = { id -> processor.recheck(id) },
+        prepare = { refresher.runOnce() },
+        log = { message, error -> Log.w(TAG, message, error) },
+    )
+
+    override val recheckState: StateFlow<RecheckState> = rechecker.state
+
+    override fun startRecheck() = rechecker.start()
+
+    override fun stopRecheck() = rechecker.stop()
 
     override val state: StateFlow<ScanState> = controller.state
 

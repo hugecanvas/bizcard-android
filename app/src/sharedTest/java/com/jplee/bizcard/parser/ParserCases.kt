@@ -2,7 +2,9 @@ package com.jplee.bizcard.parser
 
 import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.model.OcrLine
+import com.jplee.bizcard.domain.model.OcrRect
 import com.jplee.bizcard.domain.model.OcrResult
+import com.jplee.bizcard.domain.model.OcrToken
 import com.jplee.bizcard.domain.model.ParsedCardFields
 
 /**
@@ -103,7 +105,7 @@ object ParserCases {
     val probe: List<Case> = listOf(
         card("기획팀 김 가람 괴과장", ParsedCardFields(name = "김가람", department = "기획팀")),
         card("가상누리\n김가람 Kim Ga-ram\n과장 | 기획팀",
-            ParsedCardFields(name = "김가람", company = "가상누리", department = "기획팀", jobTitle = "과장"), 42, 56, 24),
+            ParsedCardFields(name = "김가람", company = "가상누리", department = "기획팀", jobTitle = "과장", nameEn = "Kim Ga-ram"), 42, 56, 24),
         Case("p05 자간이 넓은 이름", "최\n하 들\n부장", ParsedCardFields(name = "최하들", jobTitle = "부장"),
             listOf(OcrLine("최", 60, 150, 145, 240), OcrLine("하 들", 220, 151, 475, 241), OcrLine("부장", 485, 180, 545, 210))),
         Case("p07 자간이 넓은 상호", "가\n상\n리\n강예린", ParsedCardFields(name = "강예린", company = "가상리"),
@@ -155,9 +157,9 @@ object ParserCases {
             L("주식회사 가상 누리", 90, 70, 450, 120), L("김 가람", 90, 210, 306, 290), L("팀장", 388, 210, 453, 246), L("전략기획팀", 90, 330, 234, 362), L("H.P) 010-0000-9012", 90, 450, 549, 480), L("Tel : 02)0000-3456", 90, 500, 522, 530), L("E. garam_lee@example.co.kr", 90, 550, 765, 580), L("짜과 효W표 235", 90, 740, 306, 770)),
         probe("p04 ", ParsedCardFields(name = "이도윤", company = "(주)가상누리", department = "AI플랫폼연구소", jobTitle = "책임연구원", mobile = "010-0000-7890", phone = "070-0000-4444", email = "doyun@example.kr"),
             L("(주)가상누리", 90, 70, 405, 120), L("이도윤", 90, 210, 306, 290), L("책임연구원", 445, 210, 598, 244), L("AI플랫폼연구소", 90, 330, 320, 362), L("010 0000 7890", 90, 450, 387, 480), L("직통 070-0000-4444", 90, 500, 495, 530), L("Email: doyun@example.kr", 90, 550, 684, 580), L("서울케과 끓E t 23", 90, 740, 333, 770)),
-        probe("p05 자간 줄 합침, 늘→들 오인식", ParsedCardFields(name = "최하들", company = "가상누리주식회사", department = "경영지원본부", jobTitle = "부장", mobile = "010-0000-5678", phone = "031-000-2222", fax = "031-000-3333", email = "haneul.choi@example.com"),
+        probe("p05 자간 줄 합침, 늘→들 오인식", ParsedCardFields(name = "최하들", nameEn = "Haneul Choi", company = "가상누리주식회사", department = "경영지원본부", jobTitle = "부장", mobile = "010-0000-5678", phone = "031-000-2222", fax = "031-000-3333", email = "haneul.choi@example.com"),
             L("가상누리 주식회사", 90, 70, 436, 118), L("최", 90, 195, 180, 285), L("하 들", 250, 195, 660, 285), L("부장", 543, 195, 608, 231), L("Haneul Choi", 90, 320, 360, 350), L("경영지원본부", 90, 370, 252, 400), L("MO10.0000.5678", 90, 470, 468, 500), L("TEL 031-000-2222 FAX 031-000-3333", 90, 520, 900, 550), L("HANEUL.CHOI@EXAMPLE.COM", 90, 570, 711, 600), L("쇼 라 OOF을 7", 90, 740, 279, 770)),
-        probe("p06 OCR이 낀 공백(Exam ple, 플랫폼개 발팀)", ParsedCardFields(name = "정민준", company = "Exam ple가상누리", department = "플랫폼개 발팀", jobTitle = "선임", mobile = "010-0000-1111", phone = "02-0000-1234", email = "gar.am@example.com", website = "www.example.co.kr"),
+        probe("p06 OCR이 낀 공백(Exam ple, 플랫폼개 발팀)", ParsedCardFields(name = "정민준", nameEn = "Minjun Jung", company = "Exam ple가상누리", department = "플랫폼개 발팀", jobTitle = "선임", mobile = "010-0000-1111", phone = "02-0000-1234", email = "gar.am@example.com", website = "www.example.co.kr"),
             L("Exam ple 가상누리", 90, 70, 625, 124), L("정 민준", 90, 210, 306, 290), L("Minjun Jung", 421, 210, 727, 244), L("플랫폼개 발팀 선임", 90, 330, 320, 362), L("+82 10-0000-1111", 90, 450, 495, 480), L("T. 02-0000-1234", 90, 500, 468, 530), L("gar.am@example.com", 90, 550, 576, 580), L("WwW.example.co.kr", 90, 600, 549, 630), L("서울B과 H좌E 45", 90, 740, 333, 770)),
         probe("p07 자간 줄 합침, 누 빠짐", ParsedCardFields(name = "강예린", company = "가상리", jobTitle = "디자이너", mobile = "010-0000-7001", phone = "1588-0000", email = "yerin@example.com"),
             L("가", 90, 60, 154, 124), L("상", 298, 60, 362, 124), L("리", 714, 60, 778, 124), L("강예린", 90, 210, 306, 290), L("디자이너", 417, 210, 539, 244), L("브랜드리자인 림", 90, 330, 292, 362), L("대표 1588-0000", 90, 450, 387, 480), L("M 010-0000-7001", 90, 500, 468, 530), L("yerin@example.com", 90, 550, 549, 580)),
@@ -205,7 +207,7 @@ object ParserCases {
             L("(주)예시 상사", 90, 70, 392, 118), L("채하린", 90, 200, 306, 280), L("사원", 358, 200, 423, 236), L("회계팀", 90, 320, 176, 352), L("TEL. 02-0000-2802", 90, 450, 522, 480), L("CELL O10-0000-2801", 90, 500, 549, 530), L("FAX. 02-0000-2803", 90, 550, 522, 580), L("lee.il1 @example.com", 90, 600, 603, 630), L("Www.example.com", 90, 650, 495, 680), L("울산광역시 남구 삼산로 1", 90, 740, 387, 770)),
         probe("q01 부서·이름·직함 한 줄(괴과장 오인식)", ParsedCardFields(name = "김가람", company = "주식회사가상누리", department = "기획팀", mobile = "010-0000-3101", email = "garam@example.com", address = "서울특별시 중구 세종대로 110"),
             L("주식회사 가상누리", 90, 70, 436, 118), L("기획팀 김 가람 괴과장", 90, 220, 446, 264), L("M. 010-0000-31 01", 90, 450, 495, 480), L("E. garam@example.com", 90, 500, 603, 530), L("서울특별시 중구 세종대로 110", 90, 740, 468, 770)),
-        probe("q02 한글·영문 이름 한 줄", ParsedCardFields(name = "김가람", company = "가상누리", department = "기획팀", jobTitle = "과장", mobile = "010-0000-3201", phone = "02-0000-3202", email = "garam.kim@example.com", address = "서울특별시 중구 세종대로 110"),
+        probe("q02 한글·영문 이름 한 줄", ParsedCardFields(name = "김가람", nameEn = "Kim Ga-ram", company = "가상누리", department = "기획팀", jobTitle = "과장", mobile = "010-0000-3201", phone = "02-0000-3202", email = "garam.kim@example.com", address = "서울특별시 중구 세종대로 110"),
             L("가상누리", 90, 70, 284, 124), L("김가람 Kim Ga-ram", 333, 210, 938, 266), L("과장 | 기획팀", 90, 320, 263, 352), L("Mobile 010-0000-3201", 90, 450, 603, 480), L("T 02-0000-3202", 90, 500, 441, 530), L("garam.kim@example.com", 90, 550, 657, 580), L("서울특별시 중구 세종대로 110", 90, 740, 468, 770)),
         probe("q03 ", ParsedCardFields(name = "이도윤", company = "가상누리주식회사", jobTitle = "대리", mobile = "010-0000-3301", phone = "02-0000-3302", fax = "02-0000-3303", email = "doyun.lee@example.co.kr", website = "www.example.co.kr", address = "서울특별시 강남구 데혜란로 427"),
             L("가상누리 주식회사", 90, 70, 436, 118), L("이 도윤", 90, 200, 306, 280), L("대리", 414, 200, 479, 236), L("M. 010-0000-3301", 90, 450, 414, 474), L("T. 02-0000-3302", 90, 490, 392, 514), L("F. 02-0000-3303", 90, 530, 392, 554), L("E. doyun.lee @example.co.kr", 90, 570, 630, 594), L("www.example.co.kr", 90, 610, 457, 634), L("서울특별시 강남구 데혜란로 427", 90, 740, 414, 764)),
@@ -437,7 +439,7 @@ object ParserCases {
         card("Example Corp\nJohn Smith", ParsedCardFields(name = "John Smith", company = "Example Corp")),
         card("주식회사 가상누리\n기획팀 김 가 람 과장", ParsedCardFields(name = "김가람", company = "주식회사가상누리", department = "기획팀", jobTitle = "과장")),
         card("가상누리\n김 가 람 Kim Ga-ram\n과장 | 기획팀",
-            ParsedCardFields(name = "김가람", company = "가상누리", department = "기획팀", jobTitle = "과장"), 54, 56, 32),
+            ParsedCardFields(name = "김가람", company = "가상누리", department = "기획팀", jobTitle = "과장", nameEn = "Kim Ga-ram"), 54, 56, 32),
         card("디지털 혁신팀\n김가람", ParsedCardFields(name = "김가람", department = "디지털 혁신팀")),
         probe("넓은 자간 이름(오인식 없음)", ParsedCardFields(name = "최하늘", jobTitle = "부장"),
             L("최", 90, 195, 180, 285), L("하 늘", 250, 195, 660, 285), L("부장", 543, 195, 608, 231)),
@@ -476,6 +478,136 @@ object ParserCases {
         card("가상 mple.co", ParsedCardFields()),
         card("demo@example.com\nmyCompany.com", ParsedCardFields(email = "demo@example.com", website = "mycompany.com")),
         card("eunji@example.com", ParsedCardFields(email = "eunji@example.com")),
+    )
+
+    /**
+     * 낱말·글자 위치까지 있는 줄(v1.2, 실제 인식 결과와 같은 꼴). 한글은 [size] 너비, 영문·숫자는 그 6할이고 띄어쓰기는 [gap]이에요.
+     */
+    fun word(text: String, left: Int, top: Int, size: Int, gap: Int = size / 3, confidence: Float? = null): OcrLine {
+        var x = left
+        val tokens = text.split(' ').map { part ->
+            val glyphs = part.map { c ->
+                val width = if (c.code < 128) size * 6 / 10 else size
+                OcrRect(x, top, x + width, top + size).also { x += width }
+            }
+            x += gap
+            OcrToken(part, glyphs.reduce(OcrRect::union), glyphs)
+        }
+        val box = tokens.map { it.box }.reduce(OcrRect::union)
+        return OcrLine(text, box.left, box.top, box.right, box.bottom, tokens = tokens, confidence = confidence)
+    }
+
+    /** 위아래에 놓인 글자를 인식기가 세로 한 줄로 묶은 것 */
+    private fun vertical(text: String, left: Int, top: Int, size: Int, pitch: Int): OcrLine {
+        val glyphs = text.indices.map { OcrRect(left, top + it * pitch, left + size, top + it * pitch + size) }
+        val box = glyphs.reduce(OcrRect::union)
+        return OcrLine(text, box.left, box.top, box.right, box.bottom, tokens = listOf(OcrToken(text, box, glyphs)), angle = 90f)
+    }
+
+    /** 시계 방향으로 90도 돌아간 사진의 줄 */
+    private fun turned(line: OcrLine, height: Int): OcrLine {
+        fun turn(box: OcrRect) = OcrRect(height - box.bottom, box.left, height - box.top, box.right)
+        val box = turn(OcrRect(line.left, line.top, line.right, line.bottom))
+        val tokens = line.tokens.map { OcrToken(it.text, turn(it.box), it.glyphs.map(::turn)) }
+        return line.copy(left = box.left, top = box.top, right = box.right, bottom = box.bottom, tokens = tokens, angle = 90f)
+    }
+
+    private fun layout(name: String, expected: ParsedCardFields, vararg lines: OcrLine): Case =
+        Case("배치: $name", lines.joinToString("\n") { it.text }, expected, lines.toList())
+
+    private val mobileLine = word("M. 010-0000-1234", 100, 560, 30)
+    private val phoneLine = word("T. 02-0000-5678", 100, 610, 30)
+
+    /** 글자 위치로 이름을 다시 잇고 이름과 회사를 함께 고르는 케이스(v1.2). 실제 명함에서 본 모양을 가상 값으로 만들었어요. */
+    val layoutCases: List<Case> = listOf(
+        // 자간을 띄운 이름
+        layout("자간을 띄운 이름이 세 줄로 갈리고 가운데 글자는 아래 줄과 세로로 묶임",
+            ParsedCardFields(name = "홍길동", company = "(주)가상전기", jobTitle = "과장", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("(주)가상전기", 100, 80, 60), word("홍", 100, 300, 80), vertical("길서", 340, 300, 80, 220),
+            word("동", 580, 300, 80), word("과장", 720, 320, 40), mobileLine, phoneLine),
+        layout("같은 자리의 글자를 두 번 읽음",
+            ParsedCardFields(name = "홍길동", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("홍 길", 100, 300, 80, gap = 150),
+            OcrLine("길동", 332, 300, 640, 380, tokens = listOf(
+                OcrToken("길동", OcrRect(332, 300, 640, 380), listOf(OcrRect(332, 300, 409, 380), OcrRect(560, 300, 640, 380))),
+            )), mobileLine, phoneLine),
+        layout("성과 떨어져 이름과 직함이 붙음",
+            ParsedCardFields(name = "홍길동", company = "가상전기", jobTitle = "과장", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("홍", 100, 300, 80), word("길동과장", 320, 300, 80), mobileLine, phoneLine),
+        layout("이름과 직함이 한 낱말",
+            ParsedCardFields(name = "홍길동", company = "가상전기", jobTitle = "부장", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("홍길동부장", 100, 300, 60), mobileLine, phoneLine),
+        layout("직함과 성이 붙고 이름은 띄움",
+            ParsedCardFields(name = "홍길동", company = "가상전기", jobTitle = "이사", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("이사홍 길 동", 100, 300, 60, gap = 60), mobileLine, phoneLine),
+        layout("이름과 직함 사이 세로줄을 1로 읽음",
+            ParsedCardFields(name = "홍길동", company = "가상전기", jobTitle = "영업이사", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("홍 길 동1 영업이사", 100, 300, 60, gap = 40), mobileLine, phoneLine),
+        layout("직함과 같은 글자로 시작하는 이름",
+            ParsedCardFields(name = "전무영", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("전무영", 100, 300, 60), mobileLine, phoneLine),
+        layout("부서 낱말로 시작하는 이름",
+            ParsedCardFields(name = "정보영", company = "가상전기", department = "정보팀", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("정보영", 100, 300, 60), word("정보팀", 100, 420, 30), mobileLine, phoneLine),
+        layout("두 글자 성씨와 외자 이름",
+            ParsedCardFields(name = "남궁솔", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("남궁 솔", 100, 300, 60), mobileLine, phoneLine),
+        layout("이름과 휴대폰이 한 줄",
+            ParsedCardFields(name = "홍길동", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("홍 길 동 010-0000-1234", 100, 300, 50, gap = 60), phoneLine),
+        layout("90도 돌아간 사진",
+            ParsedCardFields(name = "홍길동", company = "(주)가상전기", jobTitle = "과장", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            *listOf(word("(주)가상전기", 100, 80, 60), word("홍", 100, 300, 80), word("길 동", 320, 300, 80, gap = 140),
+                word("과장", 720, 320, 40), mobileLine, phoneLine).map { turned(it, 800) }.toTypedArray()),
+        // 이름과 회사
+        layout("이름이 회사보다 크고 위에 있음",
+            ParsedCardFields(name = "홍길동", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("홍 길 동", 100, 80, 100, gap = 80), word("가상전기", 100, 420, 44), mobileLine, phoneLine),
+        layout("거래처 줄이 회사보다 큼",
+            ParsedCardFields(name = "홍길동", company = "누리설비", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전자(주) 대리점", 100, 60, 70), word("누리설비", 100, 180, 50), word("홍 길 동", 100, 320, 60, gap = 60), mobileLine, phoneLine),
+        layout("계좌·품목·인증 줄은 회사가 아님",
+            ParsedCardFields(name = "홍길동", company = "누리설비", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("누리설비", 100, 60, 50), word("홍 길 동", 100, 200, 60, gap = 60), word("가상은행 예금주 누리", 100, 330, 60),
+            word("배관·밸브·펌프 전문", 100, 420, 60), word("KOSPI", 900, 60, 80), mobileLine, phoneLine),
+        layout("로고 뒤에 (주)로 시작하는 회사",
+            ParsedCardFields(name = "홍길동", company = "(주)가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("KG (주)가상전기", 100, 80, 60), word("홍길동", 100, 300, 60), mobileLine, phoneLine),
+        layout("로고 한 글자",
+            ParsedCardFields(name = "홍길동", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("S 가상전기", 100, 80, 60), word("홍길동", 100, 300, 60), mobileLine, phoneLine),
+        layout("회사 이름에 쓰는 머리글자는 떼지 않음",
+            ParsedCardFields(name = "홍길동", company = "LG가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("LG 가상전기", 100, 80, 60, gap = 30), word("홍길동", 100, 300, 60), mobileLine, phoneLine),
+        layout("깨진 (주)를 바로잡음",
+            ParsedCardFields(name = "홍길동", company = "(주)가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("|주|가상전기", 100, 80, 60), word("홍길동", 100, 300, 60), mobileLine, phoneLine),
+        layout("세로줄 뒤의 주식회사는 그대로",
+            ParsedCardFields(name = "홍길동", company = "주식회사가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("주식회사 가상전기", 100, 80, 60), word("홍길동", 100, 300, 60), mobileLine, phoneLine),
+        // 영문 이름
+        layout("한국 주소(영어)의 영문 이름은 한글로",
+            ParsedCardFields(name = "홍길동", nameEn = "Hong, Gil-Dong", company = "Gasang Electric", jobTitle = "Manager", mobile = "010-0000-1234",
+                phone = "02-0000-5678", address = "12, Sejong-daero, Jung-gu, Seoul, Korea"),
+            word("Gasang Electric", 100, 80, 70), word("Hong, Gil-Dong", 100, 300, 50), word("Manager", 100, 380, 30),
+            mobileLine, phoneLine, word("12, Sejong-daero, Jung-gu,", 100, 660, 28), word("Seoul, Korea", 100, 700, 28)),
+        layout("한국 주소(한글)의 영문 이름은 한글로",
+            ParsedCardFields(name = "박서연", nameEn = "Seoyeon Park", company = "가상전기", jobTitle = "Manager", mobile = "010-0000-1234",
+                phone = "02-0000-5678", address = "서울특별시 중구 세종대로 110"),
+            word("가상전기", 100, 80, 60), word("Seoyeon Park", 100, 300, 50), word("Manager", 100, 380, 30),
+            mobileLine, phoneLine, word("서울특별시 중구 세종대로 110", 100, 660, 28)),
+        layout("외국 주소의 영문 이름은 그대로",
+            ParsedCardFields(name = "Min Park", company = "Gasang Electric", jobTitle = "Manager", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("Gasang Electric", 100, 80, 70), word("Min Park", 100, 300, 50), word("Manager", 100, 380, 30),
+            mobileLine, phoneLine, word("12 Sample Street, Example City, USA", 100, 660, 28)),
+        layout("한국 주소여도 한국 이름이 아니면 영문 그대로",
+            ParsedCardFields(name = "John Smith", company = "가상전기", jobTitle = "Manager", mobile = "010-0000-1234",
+                phone = "02-0000-5678", address = "서울특별시 중구 세종대로 110"),
+            word("가상전기", 100, 80, 60), word("John Smith", 100, 300, 50), word("Manager", 100, 380, 30),
+            mobileLine, phoneLine, word("서울특별시 중구 세종대로 110", 100, 660, 28)),
+        layout("한글과 영문 이름이 함께 있으면 둘 다",
+            ParsedCardFields(name = "김가람", nameEn = "KIM, Ga Ram", company = "가상전기", mobile = "010-0000-1234", phone = "02-0000-5678"),
+            word("가상전기", 100, 80, 60), word("김 가 람", 100, 300, 60, gap = 60), word("KIM, Ga Ram", 100, 400, 30), mobileLine, phoneLine),
     )
 
     /** 한자 → 한글 대표 변환(행정 단위, 두음법칙, 지명 다음자). 기기에서 독음표 리소스를 읽는지도 이걸로 확인해요. */
@@ -571,7 +703,7 @@ object ParserCases {
     )
 
     val all: List<Case> = synthetic + hangulAdjacent + probe + rules + probeCards + probeHanja + probeHanjaObserved +
-        probeHangulWithReadings + readingRules
+        probeHangulWithReadings + readingRules + layoutCases
 
     /**
      * 다른 인식기 후보 요청(wantsAlternativeReadings)이 탐사 34장에서 기대와 다른 카드. 한국어 결과(1차)로 물어요.
@@ -594,6 +726,9 @@ object ParserCases {
         "com.jplee.bizcard.parser.ContactReaderKt",
         "com.jplee.bizcard.parser.AddressCheck",
         "com.jplee.bizcard.parser.AddressReadingKt",
+        "com.jplee.bizcard.parser.EnglishAddress",
+        "com.jplee.bizcard.parser.EnglishNames",
+        "com.jplee.bizcard.parser.NameCompanyPickerKt",
     )
 
     /** 기대값과 다른 케이스를 설명 문자열로 돌려줘요. 파싱 중 예외/오류(초기화 실패 포함)도 실패로 담아요. */

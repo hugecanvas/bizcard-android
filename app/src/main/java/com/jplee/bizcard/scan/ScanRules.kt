@@ -114,6 +114,7 @@ internal object ScanRules {
     /** 파서 결과를 저장 형식으로 다듬어요: 앞뒤 공백 제거, 전화번호는 PhoneNumbers.format() */
     fun normalized(fields: ParsedCardFields): ParsedCardFields = ParsedCardFields(
         name = fields.name.trim(),
+        nameEn = fields.nameEn.trim(),
         company = fields.company.trim(),
         department = fields.department.trim(),
         jobTitle = fields.jobTitle.trim(),
@@ -136,6 +137,7 @@ internal object ScanRules {
         fun pick(ocrValue: String, current: String) = ocrValue.ifBlank { current }
         return ParsedCardFields(
             name = pick(found.name, existing.name),
+            nameEn = pick(found.nameEn, existing.nameEn),
             company = pick(found.company, existing.company),
             department = pick(found.department, existing.department),
             jobTitle = pick(found.jobTitle, existing.jobTitle),

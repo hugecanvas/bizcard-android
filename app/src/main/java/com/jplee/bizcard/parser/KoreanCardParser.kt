@@ -2,11 +2,11 @@ package com.jplee.bizcard.parser
 
 import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.PhoneNumbers
+import com.jplee.bizcard.domain.model.CardAnalysis
 import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
 import com.jplee.bizcard.parser.ParserDictionaries as Dict
-import kotlin.math.abs
 
 /*
  * 정규식 작성 규칙 (Android의 java.util.regex는 ICU 기반이라 OpenJDK와 해석이 달라요):
@@ -22,7 +22,6 @@ private val addressPattern = Regex("""(?:서울|부산|대구|인천|광주|대�
 private val addressExtra = Regex("""^(?:[A-Za-z0-9_가-힣 -]*(?:빌딩|타워|센터)\s*)?(?:지하\s*)?[0-9]+(?:층|호|동|F).*|^[가-힣A-Za-z]+(?:빌딩|타워)$""")
 private val words = Regex("""[\s|,/]+""")
 private val englishName = Regex("""[A-Z][a-z]+(?:[-'][A-Za-z]+)?\s+[A-Z][a-z]+(?:[-'][A-Za-z]+)?""")
-private val logoPattern = Regex("""[A-Z][A-Z0-9 &-]{2,}""")
 
 /** 안이 빈 괄호(OCR이 (株)의 株를 빠뜨린 "()가상누리" 등) */
 private val emptyParens = Regex("""[(（]\s*[)）]""")
@@ -77,10 +76,21 @@ class KoreanCardParser : CardParser {
     /** v2(앱 1.1): 이름·회사 띄어쓰기, 주소 한자→한글, 엉뚱한 주소 거르기, 전화·메일 인식 보강 */
     override val version: Int get() = VERSION
 
-    override fun parse(result: OcrResult): ParsedCardFields {
+    override fun parse(result: OcrResult): ParsedCardFields = analyze(result).fields
+
+    override fun analyze(result: OcrResult): CardAnalysis {
+        val reading = read(result)
+        return NameReview.review(reading.fields, reading.picked)
+    }
+
+    /** 이름·회사의 다른 후보까지 담은 결과 */
+    internal class Reading(val fields: ParsedCardFields, val picked: NameCompanyPicker.Picked)
+
+    internal fun read(result: OcrResult): Reading {
         val lines = readLines(result)
         val contacts = ContactReader()
-        val remaining = mutableListOf<OcrLine>()
+        // 이름·회사를 고를 때는 연락처·주소 줄도 글자 크기와 자리의 기준으로 써요.
+        val kept = mutableListOf<Pair<OcrLine, LineKind>>()
         val hanjaLines = mutableListOf<OcrLine>()
         var address = ""
         var inAddress = false
@@ -105,6 +115,7 @@ class KoreanCardParser : CardParser {
             if (!hasHanja && addressLike && address.isEmpty() && AddressCheck.isPlausible(clean)) {
                 address = clean
                 inAddress = true
+                kept += line to LineKind.ADDRESS
                 continue
             }
             // 한자가 있거나 다른 인식기 후보가 붙은 줄은 사전으로 검증한 후보만 주소로 써요.
@@ -120,10 +131,17 @@ class KoreanCardParser : CardParser {
                 picked != null -> {
                     address = picked.address
                     inAddress = true
+                    kept += line to LineKind.ADDRESS
                 }
                 // 주소답지 않은 후보(OCR이 한자를 엉뚱한 글자로 읽은 줄)는 저장하지 않고 버려요.
-                addressLike -> inAddress = false
-                inAddress && addressExtra.matches(probe) -> address += " " + probe
+                addressLike -> {
+                    inAddress = false
+                    kept += line to LineKind.ADDRESS
+                }
+                inAddress && addressExtra.matches(probe) -> {
+                    address += " " + probe
+                    kept += line to LineKind.ADDRESS
+                }
                 // 한자뿐인 줄이나 읽지 못한 한자 주소 줄의 한국어 글자는 엉뚱한 글자라서 이름·회사로 쓰지 않아요.
                 HanjaFields.isHanjaOnly(line) && !ContactReader().read(text) -> {
                     inAddress = false
@@ -132,81 +150,82 @@ class KoreanCardParser : CardParser {
                 HanjaFields.isUnreadAddress(line) && !ContactReader().read(text) -> inAddress = false
                 else -> {
                     inAddress = false
-                    if (!contacts.read(text)) remaining += line.copy(text = text)
+                    if (contacts.read(text)) {
+                        kept += line to LineKind.CONTACT
+                    } else {
+                        val value = removeEmptyParens(text)
+                        if (value.isNotBlank()) kept += line.copy(text = value) to LineKind.TEXT
+                    }
                 }
             }
         }
+        val english = markEnglishAddress(kept)
+        if (address.isEmpty()) address = english
 
-        val rows = mergeSpacedRows(
-            remaining.mapNotNull { line -> removeEmptyParens(line.text).takeIf(String::isNotBlank)?.let { line.copy(text = it) } },
+        val c = contacts.finish()
+        val layout = CardLayout.of(kept, result.imageWidth, result.imageHeight)
+        val picked = NameCompanyPicker(layout, c.emails, c.sites).pick()
+        val (department, title) = departmentAndTitle(layout.rows, picked)
+        // 한국어 결과로 채우지 못한 칸만 한자 줄에서 채워요.
+        val hanja = HanjaFields.read(hanjaLines)
+        val fields = ParsedCardFields(
+            name = compactHangulSpaces(picked.name?.value.orEmpty()).ifEmpty { hanja.name },
+            company = normalizeCompany(picked.company?.value.orEmpty()).ifEmpty { hanja.company },
+            department = department.ifEmpty { hanja.department }, jobTitle = title.ifEmpty { hanja.title }, mobile = c.mobile,
+            phone = c.phone, fax = c.fax,
+            email = c.email, website = c.website, address = address,
         )
-        val marked = rows.firstOrNull { Dict.COMPANY_MARKER.containsMatchIn(it.line.text) }
+        return Reading(fields, picked)
+    }
+
+    /** 로마자로 적은 한국 주소 줄을 주소로 표시하고 그 주소를 돌려줘요. 없으면 빈 값 */
+    private fun markEnglishAddress(kept: MutableList<Pair<OcrLine, LineKind>>): String {
+        val textLines = kept.indices.filter { kept[it].second == LineKind.TEXT }
+        val (address, range) = EnglishAddress.find(textLines.map { kept[it].first.text }) ?: return ""
+        for (i in range) kept[textLines[i]] = kept[textLines[i]].first to LineKind.ADDRESS
+        return address
+    }
+
+    /** 부서와 직함. 이름으로 쓴 낱말과 회사로 쓴 행은 빼고, 직함은 이름과 같은 행에 있는 것을 먼저 써요. */
+    private fun departmentAndTitle(rows: List<CardRow>, picked: NameCompanyPicker.Picked): Pair<String, String> {
+        val name = picked.name
         var department = ""
         var title = ""
-        val names = mutableListOf<NameCandidate>()
-        val logos = mutableListOf<Row>()
         for (row in rows) {
-            if (row === marked) continue
-            val text = row.line.text
-            val tokens = text.split(words).filter(String::isNotBlank)
+            val isNameRow = row === name?.row
+            if (row === picked.company?.row || row.kind != LineKind.TEXT && !isNameRow || row.exploded && row.joined == 0) continue
+            val inName = isNameRow && name != null && name.words.isNotEmpty()
+            val text = if (isNameRow && !inName) row.text.replace(name?.value.orEmpty(), " ").trim() else row.text
+            val tokens = if (inName) wordsBesideName(name!!) else text.split(words).filter(String::isNotBlank)
             val job = tokens.filter(Dict::isTitleToken)
             val others = tokens.filterNot(Dict::isTitleToken)
             val dept = others.firstOrNull { Dict.isDeptToken(it) || it.trimEnd('.').lowercase() in Dict.ENGLISH_DEPT_WORDS }
             val rest = if (dept == null) others else others.filterNot { it == dept }
             val deptWords = when {
                 dept == null -> emptyList()
-                englishName.matches(rest.joinToString(" ")) || rest.any(Dict::looksLikeKoreanName) ||
+                isNameRow || englishName.matches(rest.joinToString(" ")) || rest.any(Dict::looksLikeKoreanName) ||
                     nameInTokens(rest) != null -> listOf(dept)
                 else -> others
             }
-            if (department.isEmpty()) department = deptWords.joinToString(" ")
-            val remainderTokens = others - deptWords.toSet()
-            val remainder = remainderTokens.joinToString(" ")
-            val compact = remainder.replace(" ", "")
-            val isEnglishName = englishName.matches(remainder)
-            var value = if (isEnglishName) remainder else compact
-            var score = Dict.koreanNameScore(compact)
-            var split = false
-            if (score < 3 && !isEnglishName) {
-                // 이름이 부서·직함(q01)이나 영문 이름(q02)과 한 줄에 있는 경우
-                val found = if (dept != null || job.isNotEmpty()) nameInTokens(remainderTokens) else koreanBesideEnglish(remainderTokens)
-                if (found != null) {
-                    value = found
-                    score = Dict.koreanNameScore(found)
-                    split = true
-                }
-            }
-            if (title.isEmpty() && job.isNotEmpty()) {
-                title = if (!split && dept == null && !isEnglishName && !Dict.isAllHangul(compact) &&
-                    remainder.isNotEmpty()) text else job.joinToString(" ")
-            }
-            val height = row.line.height.coerceAtMost(200)
-            val jobBonus = if (job.isEmpty()) 0 else 20
-            val plain = job.isEmpty() && dept == null
-            when {
-                score >= 3 || isEnglishName ->
-                    names += NameCandidate(value, (if (isEnglishName) 1 else score + 5) + height + jobBonus, row, plain)
-                // 한자 이름(金佳藍)은 바꾸지 않고, 한글 이름이 없을 때만 써요. 회사 후보로도 보지 않아요.
-                isHanjaName(compact) -> names += NameCandidate(compact, height - 1000, row, logoFallback = false)
-                plain && remainder !in Dict.NAME_STOPWORDS && remainder.any(Char::isLetter) &&
-                    (Dict.COMPANY_NAME_SUFFIXES.any(remainder::endsWith) || row.line.height > 0 || remainder.matches(logoPattern)) ->
-                    logos += row
+            if (department.isEmpty() && row.kind == LineKind.TEXT) department = deptWords.joinToString(" ")
+            if (job.isNotEmpty() && (title.isEmpty() || inName)) {
+                val remainder = (others - deptWords.toSet()).joinToString(" ")
+                // "Senior Engineer"처럼 직함 낱말 앞뒤의 영문까지가 직함이에요.
+                val isWhole = !inName && dept == null && remainder.any(Char::isLetter) && remainder.none(Dict::isHangul) &&
+                    !englishName.matches(remainder)
+                title = if (isWhole) text else job.joinToString(" ")
             }
         }
-        val best = names.maxByOrNull { it.rank }
-        // 자간이 넓어 갈렸다가 합친 줄(로고 "가 상 누 리")이 이름 후보에서 졌으면 회사 후보로 돌려요. 이름으로 쓴 줄은 빼요.
-        names.filter { it !== best && it.row.merged && it.logoFallback }.forEach { logos += it.row }
-        val c = contacts.finish()
-        // 한국어 결과로 채우지 못한 칸만 한자 줄에서 채워요.
-        val hanja = HanjaFields.read(hanjaLines)
-        return ParsedCardFields(
-            name = compactHangulSpaces(best?.value.orEmpty()).ifEmpty { hanja.name },
-            company = normalizeCompany(marked?.line?.text ?: logos.maxByOrNull { it.line.height }?.line?.text.orEmpty())
-                .ifEmpty { hanja.company },
-            department = department.ifEmpty { hanja.department }, jobTitle = title.ifEmpty { hanja.title }, mobile = c.mobile,
-            phone = c.phone, fax = c.fax,
-            email = c.email, website = c.website, address = address,
-        )
+        return department to title
+    }
+
+    /** 이름이 있는 행에서 이름을 뺀 낱말. 이름에 붙지 않은 낱말은 직함을 떼지 않은 그대로 써요("괴과장"에서 "과장"을 꺼내지 않아요). */
+    private fun wordsBesideName(name: NameCompanyPicker.Name): List<String> {
+        val nameParts = name.range.map { name.words[it].part }.toSet()
+        return name.words.withIndex().filter { (index, _) -> index !in name.range }
+            .map { (_, word) -> if (word.part in nameParts) word.text else word.whole to word.part }
+            .distinct()
+            .map { if (it is Pair<*, *>) it.first as String else it as String }
     }
 
     /**
@@ -284,52 +303,6 @@ class KoreanCardParser : CardParser {
     }
 }
 
-/** 이름·회사 후보 줄. merged는 자간이 넓어 ML Kit가 나눈 같은 행의 조각을 합친 줄이에요. */
-private class Row(val line: OcrLine, val merged: Boolean)
-
-private class NameCandidate(val value: String, val rank: Int, val row: Row, val logoFallback: Boolean)
-
-/**
- * 같은 행에 놓인 한글 1~2음절 조각 줄을 왼쪽부터 이어 붙여요(p05 "최" / "하 들" → "최하들", p07 "가" / "상" / "리" → "가상리").
- * 같은 행 판정은 scan의 ScanRules.sortReadingOrder와 같아요(세로 중심 차이 ≤ 낮은 줄 높이의 절반). 줄 좌표가 없으면 합치지 않아요.
- */
-private fun mergeSpacedRows(lines: List<OcrLine>): List<Row> {
-    val rows = mutableListOf<Row>()
-    var i = 0
-    while (i < lines.size) {
-        var j = i + 1
-        if (isFragment(lines[i])) {
-            while (j < lines.size && isFragment(lines[j]) && isSameRow(lines[j - 1], lines[j])) j++
-        }
-        if (j - i >= 2) {
-            val group = lines.subList(i, j)
-            val merged = OcrLine(
-                text = group.joinToString("") { it.text.replace(" ", "") },
-                left = group.minOf { it.left }, top = group.minOf { it.top },
-                right = group.maxOf { it.right }, bottom = group.maxOf { it.bottom },
-            )
-            rows += Row(merged, merged = true)
-        } else {
-            rows += Row(lines[i], merged = false)
-        }
-        i = j
-    }
-    return rows
-}
-
-private fun isFragment(line: OcrLine): Boolean {
-    val compact = line.text.replace(" ", "")
-    return line.height > 0 && compact.length in 1..2 && Dict.isAllHangul(compact) &&
-        !Dict.isTitleToken(compact) && compact !in Dict.NAME_STOPWORDS
-}
-
-private fun isSameRow(a: OcrLine, b: OcrLine): Boolean {
-    val low = minOf(a.height, b.height)
-    val high = maxOf(a.height, b.height)
-    if (low <= 0 || high * 2 > low * 3) return false
-    return abs((a.top + a.bottom) - (b.top + b.bottom)) <= low && b.left >= a.left
-}
-
 /**
  * 한글 토큰이 이어진 구간에서 이름 모양(성씨로 시작하는 2~4자)을 찾아요. "기획팀 김 가람 과장"의 "김 가람" → "김가람".
  * 이름으로 보기 어려운 구간("디지털")은 고르지 않아요.
@@ -352,15 +325,3 @@ private fun nameInTokens(tokens: List<String>): String? {
     }
     return best
 }
-
-/** 한글 이름과 영문 이름이 한 줄인 경우("김가람 Kim Ga-ram")의 한글 이름 */
-private fun koreanBesideEnglish(tokens: List<String>): String? {
-    val hangul = tokens.filter(Dict::isAllHangul)
-    val latin = tokens.filterNot(Dict::isAllHangul)
-    if (hangul.isEmpty() || latin.isEmpty() || latin.any(Dict::containsHangul)) return null
-    if (!englishName.matches(latin.joinToString(" "))) return null
-    return hangul.joinToString("").takeIf { Dict.koreanNameScore(it) >= 3 }
-}
-
-private fun isHanjaName(compact: String): Boolean =
-    compact.length in 2..4 && compact.all(HanjaHangul::isHanja) && Dict.looksLikeKoreanName(HanjaHangul.toHangul(compact))

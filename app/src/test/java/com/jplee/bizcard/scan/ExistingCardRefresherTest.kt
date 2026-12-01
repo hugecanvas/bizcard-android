@@ -250,6 +250,18 @@ class ExistingCardRefresherTest {
     }
 
     @Test
+    fun `정리해도 영문 이름은 그대로예요`() {
+        val card = BusinessCard(name = "홍 길동", nameEn = "Hong Gildong")
+        val existing = ExistingCardRefresher.fieldsOf(card)
+        assertEquals("Hong Gildong", existing.nameEn)
+        val refined = ExistingCardRefresher.guarded(existing, ParsedCardFields(name = "홍길동"))
+        assertEquals(ParsedCardFields(name = "홍길동", nameEn = "Hong Gildong"), refined)
+        assertEquals("Hong Gildong", ScanRules.normalized(existing).nameEn)
+        assertEquals("Hong Gildong", ScanRules.mergeOcrFields(card, ParsedCardFields(name = "홍길동")).nameEn)
+        assertEquals("Gildong Hong", ScanRules.mergeOcrFields(card, ParsedCardFields(nameEn = " Gildong Hong ")).nameEn)
+    }
+
+    @Test
     fun `guarded는 refine이 바꾸지 않은 필드를 다듬지 않아요`() {
         // 사용자가 손으로 넣은 형식(공백 포함 번호)은 refine이 그대로 두면 그대로예요.
         val existing = ParsedCardFields(name = " 김가람 ", phone = "02 0000 1234")

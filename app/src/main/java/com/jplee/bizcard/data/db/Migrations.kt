@@ -62,5 +62,25 @@ internal object Migrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    /**
+     * v2 → v3: 열과 표를 더하기만 하고 저장된 값은 바꾸지 않아요.
+     * 기존 명함은 readVersion이 0이라 "저장된 명함 다시 확인" 대상이 돼요(사용자가 시작할 때만 다시 읽어요).
+     */
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `cards` ADD COLUMN `nameEn` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `cards` ADD COLUMN `reviewFields` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `cards` ADD COLUMN `nameCandidates` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `cards` ADD COLUMN `companyCandidates` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `cards` ADD COLUMN `readVersion` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `card_suggestions` (`cardId` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
+                    "`nameEn` TEXT NOT NULL, `company` TEXT NOT NULL, `department` TEXT NOT NULL, `jobTitle` TEXT NOT NULL, " +
+                    "`address` TEXT NOT NULL, PRIMARY KEY(`cardId`), FOREIGN KEY(`cardId`) REFERENCES `cards`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 }

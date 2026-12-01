@@ -2,11 +2,14 @@ package com.jplee.bizcard.scan
 
 import com.jplee.bizcard.domain.CardParser
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.ScanSummary
+import com.jplee.bizcard.domain.model.SuggestedField
 import com.jplee.bizcard.scan.ScanProcessor.Outcome
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -751,6 +754,115 @@ class ScanProcessorTest {
         assertEquals(listOf(originalUri, copyUri), ocr.calls)
         assertEquals(listOf(copyUri), ocr.alternativeCalls)
         assertEquals("서울特別市 江南區 論峴洞 45", repository.cards.getValue(id).address)
+    }
+
+    // ---------- 다시 읽기와 확인이 필요한 칸(v1.2) ----------
+
+    @Test
+    fun `등록 스캔 - 확실하지 않으면 다시 읽어 두 번 이상 같은 값을 저장하고 읽은 버전을 남겨요`() = runTest {
+        val a = candidate("primary:Pictures/명함/unsure.jpg")
+        ocr.texts[a.uri] = CARD_TEXT.replace("김가상", "김가")
+        ocr.rereads[a.uri] = CARD_TEXT
+
+        assertEquals(Outcome.IMPORTED, processor(UnsureParser(ReviewField.NAME)).processFile(a))
+
+        val card = repository.cards.values.single()
+        assertEquals("김가상", card.name)
+        assertEquals(CardReview(nameCandidates = listOf("김가")), card.review)
+        assertEquals(BusinessCard.READING_VERSION, card.readVersion)
+        assertEquals("원문은 기본 읽기 그대로예요", CARD_TEXT.replace("김가상", "김가"), card.rawText)
+        assertEquals(RereadVariant.entries, ocr.rereadCalls)
+        assertEquals(1, ocr.closed)
+    }
+
+    @Test
+    fun `등록 스캔 - 다시 읽기가 실패하면 기본 읽기로 등록하고 확인이 필요하다고 표시해요`() = runTest {
+        val a = candidate("primary:Pictures/명함/reread-fails.jpg")
+        ocr.texts[a.uri] = CARD_TEXT // rereads 없음 = 다시 읽기 실패
+
+        assertEquals(Outcome.IMPORTED, processor(UnsureParser(ReviewField.COMPANY)).processFile(a))
+
+        val card = repository.cards.values.single()
+        assertEquals("(주)샘플테크", card.company)
+        assertEquals(setOf(ReviewField.COMPANY), card.review.fields)
+        assertEquals(1, ocr.closed)
+    }
+
+    @Test
+    fun `등록 스캔 - 확실하면 한 번만 읽어요`() = runTest {
+        val a = candidate("primary:Pictures/명함/sure.jpg")
+        ocr.texts[a.uri] = CARD_TEXT
+        ocr.rereads[a.uri] = CARD_TEXT
+
+        assertEquals(Outcome.IMPORTED, processor.processFile(a))
+
+        assertTrue(ocr.rereadCalls.isEmpty())
+        assertEquals(CardReview.NONE, repository.cards.values.single().review)
+    }
+
+    @Test
+    fun `등록 스캔 - 같은 회사 명함에 더 많은 회사 이름으로 맞춰요`() = runTest {
+        for (i in 1..2) repository.insertCard(BusinessCard(company = "(주)샘플테그", email = "a$i@sample.example.com", createdAt = 1, updatedAt = 1))
+        val a = candidate("primary:Pictures/명함/peer.jpg")
+        ocr.texts[a.uri] = CARD_TEXT.replace("sample@example.com", "kim@sample.example.com")
+
+        processor.processAll(listOf(a), force = false)
+
+        val card = repository.cards.values.last()
+        assertEquals("(주)샘플테그", card.company)
+        assertEquals(listOf("(주)샘플테크"), card.review.companyCandidates)
+        assertEquals(2, repository.cards.values.count { it.company == "(주)샘플테그" && it.review == CardReview.NONE })
+    }
+
+    @Test
+    fun `다시 인식 - 확인 표시와 읽은 버전을 저장하고 읽지 못해 남겨 둔 칸은 표시하지 않아요`() = runTest {
+        val id = storedCard()
+        repository.cards[id] = repository.cards.getValue(id).copy(review = CardReview(setOf(ReviewField.COMPANY), emptyList(), listOf("옛 후보")))
+        ocr.texts["file:///data/cards/old.jpg"] = "김가상\n010 0000 1234" // 회사는 못 찾음
+
+        assertTrue(processor(UnsureParser(ReviewField.NAME, ReviewField.COMPANY)).reprocess(id))
+
+        val card = repository.cards.getValue(id)
+        assertEquals("직접 고친 회사", card.company)
+        assertEquals(setOf(ReviewField.NAME), card.review.fields)
+        assertEquals(emptyList<String>(), card.review.companyCandidates)
+        assertEquals(BusinessCard.READING_VERSION, card.readVersion)
+    }
+
+    @Test
+    fun `저장된 명함 다시 확인은 제안만 저장하고 명함과 사본은 바꾸지 않아요`() = runTest {
+        val id = storedCard()
+        val before = repository.cards.getValue(id)
+        ocr.texts["file:///data/cards/old.jpg"] = CARD_TEXT
+
+        assertEquals(CardRechecker.Outcome.SUGGESTED, processor.recheck(id))
+
+        assertEquals(before.copy(readVersion = BusinessCard.READING_VERSION), repository.cards.getValue(id))
+        assertEquals(
+            mapOf(SuggestedField.NAME to "김가상", SuggestedField.COMPANY to "(주)샘플테크"),
+            repository.suggestions.getValue(id),
+        )
+        assertTrue(images.saved.isEmpty() && repository.updateCardCalls.isEmpty() && repository.updateOcrCalls.isEmpty())
+    }
+
+    @Test
+    fun `저장된 명함 다시 확인 - 명함이 아니면 제안하지 않고, 읽거나 저장하지 못하면 다음에 다시 해요`() = runTest {
+        val notCard = storedCard("/data/cards/a.jpg")
+        ocr.texts["file:///data/cards/a.jpg"] = "..."
+        assertEquals(CardRechecker.Outcome.UNCHANGED, processor.recheck(notCard))
+        assertEquals(BusinessCard.READING_VERSION, repository.cards.getValue(notCard).readVersion)
+
+        val unreadable = storedCard("/data/cards/b.jpg")
+        assertEquals(CardRechecker.Outcome.FAILED, processor.recheck(unreadable))
+
+        val unsaved = storedCard("/data/cards/c.jpg")
+        ocr.texts["file:///data/cards/c.jpg"] = CARD_TEXT
+        repository.failRecheckIds += unsaved
+        assertEquals(CardRechecker.Outcome.FAILED, processor.recheck(unsaved))
+
+        assertEquals(listOf(unreadable, unsaved), repository.cardIdsToRecheck())
+        assertTrue(repository.suggestions.isEmpty())
+        assertEquals(CardRechecker.Outcome.UNCHANGED, processor.recheck(999L)) // 그 사이 지워진 명함
     }
 
     @Test

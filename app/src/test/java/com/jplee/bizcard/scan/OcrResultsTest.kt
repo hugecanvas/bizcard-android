@@ -1,6 +1,7 @@
 package com.jplee.bizcard.scan
 
 import com.jplee.bizcard.domain.model.OcrLine
+import com.jplee.bizcard.domain.model.OcrRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +34,25 @@ class OcrResultsTest {
         assertEquals(2000, result.imageWidth)
         assertEquals(1000, result.imageHeight)
         assertTrue(result.lines.all { it.alternatives.isEmpty() })
+    }
+
+    @Test
+    fun `낱말과 글자 자리, 기울기, 신뢰도를 원본 좌표로 넘겨요`() {
+        fun glyph(text: String, left: Int) = OcrGlyph(text, OcrBox(left, 20, left + 30, 50), 0.5f)
+        val line = OcrTextLine(
+            text = "홍 길동", box = OcrBox(50, 20, 200, 50), angle = 1.5f, confidence = 0.7f,
+            words = listOf(OcrWord(listOf(glyph("홍", 50))), OcrWord(listOf(glyph("길", 120), glyph("동", 160)))),
+        )
+        // 가로만 줄여 읽은 비트맵이어도(가로 4배, 세로 2배로 되돌림) 원본 좌표예요.
+        val result = OcrResults.build(listOf(line, plain("과장", 300, 20, 340, 50)), frame.copy(bitmapWidth = 500))
+
+        val (name, title) = result.lines
+        assertEquals(listOf("홍", "길동"), name.tokens.map { it.text })
+        assertEquals(OcrRect(480, 40, 760, 100), name.tokens[1].box)
+        assertEquals(listOf(OcrRect(480, 40, 600, 100), OcrRect(640, 40, 760, 100)), name.tokens[1].glyphs)
+        assertEquals(1.5f, name.angle)
+        assertEquals(0.7f, name.confidence)
+        assertEquals("글자 위치를 모르는 줄은 비어 있어요", OcrLine("과장", 1200, 40, 1360, 100), title)
     }
 
     @Test

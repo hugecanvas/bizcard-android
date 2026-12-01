@@ -14,4 +14,10 @@ internal object ScanConfig {
      * 실기기 결과가 기준에 못 미치면 이 값만 false로 바꿔 배포해요.
      */
     const val HANJA_ALTERNATIVES_ENABLED: Boolean = true
+
+    /**
+     * 이름이나 회사를 제대로 읽었는지 확실하지 않을 때 사진을 다른 크기로 두 번 더 읽을지(v1.2, [RereadVariant]).
+     * false면 한 번 읽은 결과를 쓰고, 확실하지 않은 칸은 확인이 필요하다고 표시해요.
+     */
+    const val REREAD_ENABLED: Boolean = true
 }

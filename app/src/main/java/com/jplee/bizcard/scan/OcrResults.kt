@@ -1,7 +1,9 @@
 package com.jplee.bizcard.scan
 
 import com.jplee.bizcard.domain.model.OcrLine
+import com.jplee.bizcard.domain.model.OcrRect
 import com.jplee.bizcard.domain.model.OcrResult
+import com.jplee.bizcard.domain.model.OcrToken
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -41,6 +43,7 @@ internal object OcrResults {
             if (value.isEmpty()) return@mapIndexedNotNull null
             val alternatives = attachment?.alternatives?.getOrNull(index).orEmpty()
             scale.line(value, line.box, alternatives)
+                .copy(tokens = scale.tokens(line), angle = line.angle, confidence = line.confidence)
         }
         val ordered = ScanRules.sortReadingOrder(koreanLines)
         val text = ordered.joinToString("\n") { it.text }
@@ -87,6 +90,25 @@ internal object OcrResults {
                 bottom = scaled(box.bottom, scaleY, frame.imageHeight),
             )
         }
+
+        /** 낱말과 글자 자리(파서가 자간이 넓은 이름을 다시 이을 때 써요). 글자 위치를 모르는 줄은 비어 있어요. */
+        fun tokens(line: OcrTextLine): List<OcrToken> {
+            if (!line.hasGlyphGeometry) return emptyList()
+            return line.words.map { word ->
+                OcrToken(
+                    text = word.text,
+                    box = rect(checkNotNull(word.box)),
+                    glyphs = word.glyphs.flatMap { glyph -> List(glyph.text.length) { rect(glyph.box) } },
+                )
+            }
+        }
+
+        private fun rect(box: OcrBox) = OcrRect(
+            left = scaled(box.left, scaleX, frame.imageWidth),
+            top = scaled(box.top, scaleY, frame.imageHeight),
+            right = scaled(box.right, scaleX, frame.imageWidth),
+            bottom = scaled(box.bottom, scaleY, frame.imageHeight),
+        )
 
         private fun scaled(value: Int, scale: Float, limit: Int): Int =
             (value * scale).roundToInt().coerceIn(0, limit.coerceAtLeast(0))
