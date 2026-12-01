@@ -88,6 +88,9 @@ internal fun suggestionEntity(cardId: Long, changes: Map<SuggestedField, String>
         company = value(SuggestedField.COMPANY),
         department = value(SuggestedField.DEPARTMENT),
         jobTitle = value(SuggestedField.JOB_TITLE),
+        mobile = value(SuggestedField.MOBILE),
+        phone = value(SuggestedField.PHONE),
+        fax = value(SuggestedField.FAX),
         address = value(SuggestedField.ADDRESS),
     )
 }
@@ -98,6 +101,9 @@ internal fun SuggestionEntity.changes(): Map<SuggestedField, String> = mapOf(
     SuggestedField.COMPANY to company,
     SuggestedField.DEPARTMENT to department,
     SuggestedField.JOB_TITLE to jobTitle,
+    SuggestedField.MOBILE to mobile,
+    SuggestedField.PHONE to phone,
+    SuggestedField.FAX to fax,
     SuggestedField.ADDRESS to address,
 ).filterValues(String::isNotBlank)
 

@@ -76,6 +76,7 @@ internal object Migrations {
             db.execSQL(
                 "CREATE TABLE IF NOT EXISTS `card_suggestions` (`cardId` INTEGER NOT NULL, `name` TEXT NOT NULL, " +
                     "`nameEn` TEXT NOT NULL, `company` TEXT NOT NULL, `department` TEXT NOT NULL, `jobTitle` TEXT NOT NULL, " +
+                    "`mobile` TEXT NOT NULL, `phone` TEXT NOT NULL, `fax` TEXT NOT NULL, " +
                     "`address` TEXT NOT NULL, PRIMARY KEY(`cardId`), FOREIGN KEY(`cardId`) REFERENCES `cards`(`id`) " +
                     "ON UPDATE NO ACTION ON DELETE CASCADE )",
             )

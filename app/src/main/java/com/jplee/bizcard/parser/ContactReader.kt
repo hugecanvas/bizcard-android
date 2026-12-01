@@ -9,7 +9,7 @@ import com.jplee.bizcard.parser.ParserDictionaries as Dict
  */
 
 /** 전화 표지. 긴 것을 앞에 둬요(팩스 → 팩, tel → t). 백스·패스·펙스는 OCR이 '팩스'를 잘못 읽은 꼴이에요. */
-private const val PHONE_LABELS = "mobile|mob|h\\.?p|c\\.?p|cellphone|cell|휴대전화|휴대폰|핸드폰|휴대|m|telephone|tel|phone|" +
+private const val PHONE_LABELS = "mobile|mob|h\\.?p|c\\.?p|cellphone|cell|휴대전화|휴대폰|핸드폰|휴대|m|h|telephone|tel|phone|" +
     "office|대표전화|대표|전화|직통|direct|t|d|fax|팩스|펙스|백스|패스|팩|f"
 
 private val FAX_LABELS = setOf("fax", "f", "팩스", "펙스", "백스", "패스", "팩")
@@ -40,6 +40,19 @@ private val phonePattern = Regex(
 /** 표준 꼴로 못 읽은 나머지에서 숫자 묶음 안에 공백이 낀 번호("010-0000-91 01", "0 2 -0 000 -930 2")를 찾아요. */
 private val spacedPhonePattern = Regex("""(?i)(?<![a-z0-9])(?:($PHONE_LABELS)\s*[.:)]?\s*)?(\+?\(?[0-9][0-9 ().-]*[0-9])(?![a-z0-9])""")
 private val digitGroup = Regex("""[0-9]+""")
+
+/** 번호 묶음 사이의 점이나 하이픈을 쉼표·밑줄로 읽은 꼴: "010,0000,1234", "02.000, 1234", "031_000_1234" */
+private val misreadSeparators = Regex("""(?<![0-9])(0[0-9]{1,2})(\)\s*|\s*[.,_-]\s*|\s+)([0-9]{3,4})(\s*[.,_-]\s*|\s+)([0-9]{4})(?![0-9])""")
+
+/** 아이콘을 글자로 읽어 휴대폰 번호 앞에 붙은 꼴: "G010 0000 1234". 전화 표지로 쓰는 글자(d, f, h, m, t)는 빼요. */
+private val letterBeforeMobile =
+    Regex("""(?i)(?<![a-z0-9])[abcegi-ln-su-z](?=01[016789][ .-]?[0-9]{3,4}[ .-]?[0-9]{4}(?![a-z0-9]))""")
+
+/** 휴대폰 표지 뒤에서 맨 앞 0을 빠뜨린 번호: "휴대폰 10-0000-1234" */
+private val lostZero = Regex(
+    """(?i)(?<![a-z0-9])((?:mobile|mob|h\.?p|c\.?p|cellphone|cell|휴대전화|휴대폰|핸드폰|휴대|m|h)\s*[.:)]?\s*)""" +
+        """(10[ .-]{1,3}[0-9]{4}[ .-]{1,3}[0-9]{4})(?![a-z0-9])""",
+)
 
 /** 표지만 있는 줄("M", "Tel.", "팩스"): 번호는 다음 줄에 있어요(자간이 넓으면 ML Kit가 줄을 나눠요). */
 private val labelOnlyLine = Regex("""(?i)(?:($PHONE_LABELS)|e-?mail|메일|이메일|e)\s*[.:)]?""")
@@ -112,7 +125,7 @@ internal class ContactReader {
             " "
         }
 
-        val leftover = phonePattern.replace(withoutSite) { m ->
+        val leftover = phonePattern.replace(fixNumbers(withoutSite)) { m ->
             val candidate = m.groupValues[2]
             if (candidate.none(Char::isDigit)) return@replace m.value
             val raw = candidate.uppercase().replace('O', '0').replace('I', '1').replace('L', '1')
@@ -131,6 +144,16 @@ internal class ContactReader {
     }
 
     fun finish(): Result {
+        // 휴대폰 칸이 비어 있으면 "TEL 010-…"처럼 다른 표지가 붙은 휴대폰 번호를 옮겨요.
+        if (mobile.isEmpty()) {
+            if (isMobileNumber(phone)) {
+                mobile = phone
+                phone = ""
+            } else if (isMobileNumber(spare)) {
+                mobile = spare
+                spare = ""
+            }
+        }
         val guess = if (emails.isEmpty()) atGuesses.firstOrNull() else null
         val email = emails.firstOrNull() ?: guess?.let { "${it.first}@${it.second}" }.orEmpty()
         // 메일로 쓰지 않은 '@→C' 후보는 보통 웹 주소예요(myCompany.com 같은 경우).
@@ -153,10 +176,9 @@ internal class ContactReader {
 
     private fun assign(rawLabel: String, number: String) {
         val label = rawLabel.lowercase().replace(".", "")
-        val digits = PhoneNumbers.digitsOnly(number)
         when {
             label in FAX_LABELS -> if (fax.isEmpty()) fax = number else remember(number)
-            label in MOBILE_LABELS || label.isEmpty() && digits.startsWith("01") && digits.getOrNull(2) in MOBILE_THIRD ->
+            label in MOBILE_LABELS || (label.isEmpty() || label == "h") && isMobileNumber(number) ->
                 if (mobile.isEmpty()) mobile = number else remember(number)
             phone.isEmpty() -> phone = number
             else -> remember(number)
@@ -165,6 +187,17 @@ internal class ContactReader {
 
     private fun remember(number: String) {
         if (spare.isEmpty() && number != mobile && number != fax && number != phone) spare = number
+    }
+
+    /** OCR이 구분 기호나 맨 앞 글자를 잘못 읽은 번호를 바로잡아요. 번호 모양이 분명할 때만 바꿔요. */
+    private fun fixNumbers(text: String): String {
+        if (text.none { it in '0'..'9' }) return text
+        val separated = misreadSeparators.replace(text) { m ->
+            val (area, first, middle, second, last) = m.destructured
+            val isMisread = (first + second).any { it == ',' || it == '_' }
+            if (isMisread && isDomesticNumber(area + middle + last)) "$area-$middle-$last" else m.value
+        }
+        return lostZero.replace(letterBeforeMobile.replace(separated, " ")) { m -> m.groupValues[1] + "0" + m.groupValues[2] }
     }
 
     /**
@@ -211,6 +244,12 @@ internal class ContactReader {
 
     private companion object {
         val MOBILE_THIRD = setOf('0', '1', '6', '7', '8', '9')
+
+        /** 010·011·016~019 번호인지 */
+        fun isMobileNumber(number: String): Boolean {
+            val digits = PhoneNumbers.digitsOnly(number)
+            return digits.startsWith("01") && digits.getOrNull(2) in MOBILE_THIRD
+        }
 
         /**
          * 숫자 묶음을 왼쪽부터 이어 붙여 국내 번호 길이에 맞는 가장 긴 번호를 잘라내요. 남는 숫자가 있으면 번호로 보지 않아요

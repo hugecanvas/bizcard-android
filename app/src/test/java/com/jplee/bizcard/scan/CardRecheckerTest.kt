@@ -61,7 +61,25 @@ class CardRecheckerTest {
     }
 
     @Test
-    fun `영문 이름·부서·직함·주소는 빈칸만 채우고 값을 지우거나 연락처를 바꾸지 않아요`() {
+    fun `전화번호는 비어 있는 칸만 채우고 다른 칸에 있는 번호는 제안하지 않아요`() {
+        val read = ParsedCardFields(mobile = "010-0000-1234", phone = "02-0000-5678", fax = "02-0000-5679")
+        assertEquals(
+            mapOf(
+                SuggestedField.MOBILE to "010-0000-1234", SuggestedField.PHONE to "02-0000-5678",
+                SuggestedField.FAX to "02-0000-5679",
+            ),
+            RecheckRules.changes(saved.copy(mobile = ""), read, CardReview.NONE),
+        )
+        // 1.1이 유선 칸에 넣은 휴대폰 번호
+        val old = saved.copy(mobile = "", phone = "+82 10 0000 1234")
+        assertEquals(mapOf(SuggestedField.FAX to "02-0000-5679"), RecheckRules.changes(old, read, CardReview.NONE))
+        // 이미 있는 번호와 다르게 읽어도 바꾸지 않아요.
+        val full = saved.copy(mobile = "010-0000-9999", phone = "02-0000-9999", fax = "02-0000-9998")
+        assertEquals(emptyMap<SuggestedField, String>(), RecheckRules.changes(full, read, CardReview.NONE))
+    }
+
+    @Test
+    fun `영문 이름·부서·직함·주소는 빈칸만 채우고 값을 지우거나 메일을 바꾸지 않아요`() {
         val card = saved.copy(department = "영업팀", address = "서울특별시 중구 세종대로 110")
         val read = ParsedCardFields(
             nameEn = "Hong Gildong", department = "영업림", jobTitle = "과장", address = "다른 주소",

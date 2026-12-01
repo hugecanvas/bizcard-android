@@ -3,6 +3,7 @@ package com.jplee.bizcard.scan
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.CompanyNames
 import com.jplee.bizcard.domain.CompanyPeers
+import com.jplee.bizcard.domain.PhoneNumbers
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ParsedCardFields
@@ -27,8 +28,8 @@ internal object RecheckRules {
     /**
      * - 이름·회사: 지금 값과 다르고 새 값을 확실하게 읽었을 때만 제안해요. 지금 값이 비어 있거나, 영문 이름을 한글로 바꾸는
      *   경우에는 확실하지 않아도 제안해요(사용자가 보고 고르니까요). 띄어쓰기나 법인 표시만 다르면 제안하지 않아요.
-     * - 영문 이름·부서·직함·주소: 지금 비어 있는 칸만 채워요.
-     * - 값을 지우는 제안은 하지 않아요. 연락처는 규칙이 바뀌지 않아 다루지 않아요.
+     * - 영문 이름·부서·직함·전화번호·주소: 지금 비어 있는 칸만 채워요. 다른 칸에 이미 있는 번호는 제안하지 않아요.
+     * - 값을 지우는 제안은 하지 않아요. 메일과 웹사이트는 다루지 않아요.
      */
     fun changes(card: BusinessCard, fields: ParsedCardFields, review: CardReview): Map<SuggestedField, String> {
         val result = linkedMapOf<SuggestedField, String>()
@@ -43,15 +44,25 @@ internal object RecheckRules {
         ) {
             result[SuggestedField.COMPANY] = fields.company
         }
+        val numbers = listOf(card.mobile, card.phone, card.fax).map(PhoneNumbers::toDomesticDigits).toMutableSet()
         val blanks = listOf(
             SuggestedField.NAME_EN to fields.nameEn,
             SuggestedField.DEPARTMENT to fields.department,
             SuggestedField.JOB_TITLE to fields.jobTitle,
+            SuggestedField.MOBILE to fields.mobile,
+            SuggestedField.PHONE to fields.phone,
+            SuggestedField.FAX to fields.fax,
             SuggestedField.ADDRESS to fields.address,
         )
-        for ((field, value) in blanks) if (value.isNotBlank() && card.valueOf(field).isBlank()) result[field] = value
+        for ((field, value) in blanks) {
+            if (value.isBlank() || card.valueOf(field).isNotBlank()) continue
+            if (field in PHONE_FIELDS && !numbers.add(PhoneNumbers.toDomesticDigits(value))) continue
+            result[field] = value
+        }
         return result
     }
+
+    private val PHONE_FIELDS = setOf(SuggestedField.MOBILE, SuggestedField.PHONE, SuggestedField.FAX)
 
     private fun isSameText(a: String, b: String): Boolean =
         a.filterNot(Char::isWhitespace).equals(b.filterNot(Char::isWhitespace), ignoreCase = true)

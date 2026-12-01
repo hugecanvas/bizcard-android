@@ -74,6 +74,9 @@ data class SuggestionEntity(
     val company: String,
     val department: String,
     val jobTitle: String,
+    val mobile: String,
+    val phone: String,
+    val fax: String,
     val address: String,
 )
 

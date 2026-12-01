@@ -131,10 +131,13 @@ internal object ScanRules {
     /**
      * 다시 인식 결과 병합: OCR이 값을 찾은 필드만 바꾸고, 빈 필드는 기존 명함 값을 그대로 둬요.
      * (사용자가 손으로 넣은 값이 OCR이 못 찾았다는 이유로 지워지지 않게 해요.)
+     * 유선 칸에 있던 휴대폰 번호를 휴대폰 칸에서 찾았으면, 같은 번호가 두 칸에 남지 않게 유선 칸을 비워요.
      */
     fun mergeOcrFields(existing: BusinessCard, ocr: ParsedCardFields): ParsedCardFields {
         val found = normalized(ocr)
         fun pick(ocrValue: String, current: String) = ocrValue.ifBlank { current }
+        val movedToMobile = existing.mobile.isBlank() && found.mobile.isNotBlank() &&
+            PhoneNumbers.toDomesticDigits(existing.phone) == PhoneNumbers.toDomesticDigits(found.mobile)
         return ParsedCardFields(
             name = pick(found.name, existing.name),
             nameEn = pick(found.nameEn, existing.nameEn),
@@ -142,7 +145,7 @@ internal object ScanRules {
             department = pick(found.department, existing.department),
             jobTitle = pick(found.jobTitle, existing.jobTitle),
             mobile = pick(found.mobile, existing.mobile),
-            phone = pick(found.phone, existing.phone),
+            phone = pick(found.phone, if (movedToMobile) "" else existing.phone),
             fax = pick(found.fax, existing.fax),
             email = pick(found.email, existing.email),
             website = pick(found.website, existing.website),

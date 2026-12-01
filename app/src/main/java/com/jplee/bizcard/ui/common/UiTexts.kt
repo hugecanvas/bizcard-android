@@ -168,6 +168,9 @@ object UiTexts {
         SuggestedField.COMPANY -> "회사"
         SuggestedField.DEPARTMENT -> "부서"
         SuggestedField.JOB_TITLE -> "직함"
+        SuggestedField.MOBILE -> "휴대폰"
+        SuggestedField.PHONE -> "유선 전화"
+        SuggestedField.FAX -> "팩스"
         SuggestedField.ADDRESS -> "주소"
     }
 

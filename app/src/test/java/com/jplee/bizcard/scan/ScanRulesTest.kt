@@ -108,6 +108,21 @@ class ScanRulesTest {
     }
 
     @Test
+    fun `유선 칸의 휴대폰 번호를 휴대폰 칸에서 찾으면 두 칸에 남기지 않아요`() {
+        val existing = BusinessCard(phone = "010-0000-1234", fax = "02-0000-5678")
+        val moved = ScanRules.mergeOcrFields(existing, ParsedCardFields(mobile = "010.0000.1234"))
+        assertEquals(listOf("010-0000-1234", "", "02-0000-5678"), listOf(moved.mobile, moved.phone, moved.fax))
+
+        val withPhone = ScanRules.mergeOcrFields(existing, ParsedCardFields(mobile = "010-0000-1234", phone = "02-0000-1111"))
+        assertEquals(listOf("010-0000-1234", "02-0000-1111"), listOf(withPhone.mobile, withPhone.phone))
+        // 다른 번호이거나, 두 칸에 일부러 같은 번호를 넣어 둔 명함은 그대로 둬요.
+        val other = ScanRules.mergeOcrFields(existing, ParsedCardFields(mobile = "010-0000-9999"))
+        assertEquals(listOf("010-0000-9999", "010-0000-1234"), listOf(other.mobile, other.phone))
+        val both = ScanRules.mergeOcrFields(existing.copy(mobile = "010-0000-1234"), ParsedCardFields(mobile = "010-0000-1234"))
+        assertEquals("010-0000-1234", both.phone)
+    }
+
+    @Test
     fun `저장 형식 정리는 공백을 빼고 전화번호 형식을 맞춰요`() {
         val normalized = ScanRules.normalized(
             ParsedCardFields(name = " 김가상\n", mobile = "+82 10-0000-1234", phone = "0200001234", fax = " "),

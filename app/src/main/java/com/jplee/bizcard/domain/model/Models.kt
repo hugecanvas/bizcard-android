@@ -86,8 +86,8 @@ data class CardReview(
     }
 }
 
-/** "저장된 명함 다시 확인"에서 바꿀 수 있는 칸(v1.2). 연락처는 규칙이 바뀌지 않아 다루지 않아요. */
-enum class SuggestedField { NAME, NAME_EN, COMPANY, DEPARTMENT, JOB_TITLE, ADDRESS }
+/** "저장된 명함 다시 확인"에서 바꿀 수 있는 칸(v1.2) */
+enum class SuggestedField { NAME, NAME_EN, COMPANY, DEPARTMENT, JOB_TITLE, MOBILE, PHONE, FAX, ADDRESS }
 
 /**
  * 저장된 명함을 지금 방식으로 다시 읽어 찾은, 지금 값과 다른 값(v1.2).
@@ -105,6 +105,9 @@ fun BusinessCard.valueOf(field: SuggestedField): String = when (field) {
     SuggestedField.COMPANY -> company
     SuggestedField.DEPARTMENT -> department
     SuggestedField.JOB_TITLE -> jobTitle
+    SuggestedField.MOBILE -> mobile
+    SuggestedField.PHONE -> phone
+    SuggestedField.FAX -> fax
     SuggestedField.ADDRESS -> address
 }
 
@@ -115,6 +118,9 @@ fun BusinessCard.withSuggested(changes: Map<SuggestedField, String>): BusinessCa
     company = changes[SuggestedField.COMPANY] ?: company,
     department = changes[SuggestedField.DEPARTMENT] ?: department,
     jobTitle = changes[SuggestedField.JOB_TITLE] ?: jobTitle,
+    mobile = changes[SuggestedField.MOBILE] ?: mobile,
+    phone = changes[SuggestedField.PHONE] ?: phone,
+    fax = changes[SuggestedField.FAX] ?: fax,
     address = changes[SuggestedField.ADDRESS] ?: address,
     review = review
         .let { if (SuggestedField.NAME in changes) it.confirmed(ReviewField.NAME) else it }

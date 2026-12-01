@@ -17,6 +17,7 @@ import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
 import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.SuggestedField
+import com.jplee.bizcard.domain.model.valueOf
 import com.jplee.bizcard.domain.model.withSuggested
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -73,6 +74,14 @@ class EntityMappersTest {
         assertEquals(null, suggestionEntity(7, mapOf(SuggestedField.NAME to " ")))
         val changes = mapOf(SuggestedField.NAME to "김가산", SuggestedField.JOB_TITLE to "과장")
         assertEquals(changes, suggestionEntity(7, changes)!!.changes())
+    }
+
+    @Test
+    fun suggestion_keepsAndAppliesEveryField() {
+        val changes = SuggestedField.entries.associateWith { "새 ${it.name}" }
+        assertEquals(changes, suggestionEntity(7, changes)!!.changes())
+        val updated = sample.withSuggested(changes)
+        assertEquals(changes, SuggestedField.entries.associateWith { updated.valueOf(it) })
     }
 
     @Test
