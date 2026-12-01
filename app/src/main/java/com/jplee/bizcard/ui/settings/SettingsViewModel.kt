@@ -13,6 +13,7 @@ import com.jplee.bizcard.domain.FolderManager
 import com.jplee.bizcard.domain.SettingsRepository
 import com.jplee.bizcard.domain.model.AppSettings
 import com.jplee.bizcard.domain.model.ImportRecord
+import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.SortOrder
 import com.jplee.bizcard.ui.common.FolderChange
@@ -26,6 +27,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -35,6 +37,16 @@ import kotlinx.coroutines.launch
 
 /** 설정 화면에 보여줄 폴더 정보 */
 data class FolderInfo(val folderUri: String?, val name: String?)
+
+/**
+ * 저장된 명함 다시 확인(v1.2)
+ * @param remaining 예전 방식으로 읽어서 다시 확인할 수 있는 명함 수
+ * @param suggestions 바뀔 값이 있는 명함 수
+ */
+data class RecheckInfo(val state: RecheckState = RecheckState.Idle, val remaining: Int = 0, val suggestions: Int = 0) {
+    /** 할 일도 결과도 없으면 보여주지 않아요(새로 설치한 앱 등). */
+    val isVisible: Boolean get() = remaining > 0 || suggestions > 0 || state != RecheckState.Idle
+}
 
 class SettingsViewModel(
     settingsRepository: SettingsRepository,
@@ -66,6 +78,18 @@ class SettingsViewModel(
     val unrecognized: StateFlow<List<ImportRecord>> =
         UnrecognizedImports.observe(cardScanner, cardRepository)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recheck: StateFlow<RecheckInfo> =
+        combine(
+            cardScanner.recheckState,
+            cardRepository.observeRecheckCount(),
+            cardRepository.observeSuggestions().map { it.size }.distinctUntilChanged(),
+        ) { state, remaining, suggestions -> RecheckInfo(state, remaining, suggestions) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RecheckInfo())
+
+    fun startRecheck() = cardScanner.startRecheck()
+
+    fun stopRecheck() = cardScanner.stopRecheck()
 
     private val rescan = RescanPrompt(viewModelScope, cardRepository, cardScanner)
 

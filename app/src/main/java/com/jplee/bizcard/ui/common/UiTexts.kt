@@ -1,11 +1,15 @@
 package com.jplee.bizcard.ui.common
 
+import com.jplee.bizcard.domain.CompanyPeers
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.RecheckState
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
-import com.jplee.bizcard.domain.model.SortOrder
+import com.jplee.bizcard.domain.model.SuggestedField
 import java.net.URLDecoder
 import java.time.Instant
 import java.time.ZoneId
@@ -84,8 +88,8 @@ object UiTexts {
     fun isNothingNew(summary: ScanSummary): Boolean =
         summary.imported == 0 && summary.notCard == 0 && summary.failed == 0
 
-    fun emptyCardsMessage(folderName: String?): String =
-        "아직 명함이 없어요.\n${galleryHint(folderName)}\n사진을 넣은 뒤 화면을 아래로 당기면 바로 확인해요."
+    const val EMPTY_TITLE = "아직 명함이 없어요"
+    const val PULL_HINT = "화면을 아래로 당기면 바로 확인해요"
 
     fun noSearchResultMessage(query: String): String = "'${query.trim()}'에 맞는 명함이 없어요."
 
@@ -93,11 +97,81 @@ object UiTexts {
     fun countLabel(total: Int, shown: Int, query: String): String =
         if (query.isBlank()) "전체 ${total}장" else "검색 결과 ${shown}장 · 전체 ${total}장"
 
-    /** 정렬 칩 옆 안내. 즐겨찾기는 항상 위에 와요. */
-    fun sortHint(order: SortOrder): String = when (order) {
-        SortOrder.NAME -> "즐겨찾기가 먼저 나오고, 나머지는 이름순이에요"
-        SortOrder.RECENT -> "즐겨찾기가 먼저 나오고, 나머지는 최근 등록한 순서예요"
+    /** "확인이 필요한 명함 N장". 없으면 null */
+    fun reviewNotice(count: Int): String? = if (count > 0) "확인이 필요한 명함 ${count}장" else null
+
+    /** 확인이 필요한 명함만 볼 때의 개수 표시 */
+    fun reviewCountLabel(total: Int, shown: Int): String = "확인 필요 ${shown}장 · 전체 ${total}장"
+
+    /** 상세 화면의 확인 안내. 확인할 칸이 없으면 null */
+    fun reviewMessage(review: CardReview): String? = when {
+        !review.isNeeded -> null
+        ReviewField.COMPANY !in review.fields -> "이름을 제대로 읽었는지 확인해 주세요."
+        ReviewField.NAME !in review.fields -> "회사 이름을 제대로 읽었는지 확인해 주세요."
+        else -> "이름과 회사 이름을 제대로 읽었는지 확인해 주세요."
     }
+
+    /** 편집 화면: 같은 회사 명함들이 쓰는 이름 */
+    fun peerMessage(peer: CompanyPeers.PeerName): String = "같은 회사 명함 ${peer.cards}장에는 '${peer.company}'로 되어 있어요"
+
+    /** "가상누리로", "가상전산으로"(받침이 없거나 ㄹ이면 "로") */
+    fun toward(name: String): String {
+        val last = name.lastOrNull(Char::isLetterOrDigit)
+        val final = if (last != null && last in '가'..'힣') (last - '가') % 28 else 0
+        return name + if (final == 0 || final == FINAL_RIEUL) "로" else "으로"
+    }
+
+    private const val FINAL_RIEUL = 8
+
+    /** 검색어와 처음 일치하는 곳(대소문자 무시). 없으면 null */
+    fun matchRange(text: String, query: String): IntRange? {
+        val key = query.trim()
+        if (key.isEmpty()) return null
+        val start = text.indexOf(key, ignoreCase = true)
+        return if (start < 0) null else start until start + key.length
+    }
+
+    /** 검색어의 숫자와 처음 일치하는 전화번호의 범위(사이의 하이픈 포함). 숫자가 두 개 이상일 때만 찾아요. */
+    fun phoneMatchRange(phone: String, query: String): IntRange? {
+        val digits = query.filter { it in '0'..'9' }
+        if (digits.length < 2) return null
+        val positions = phone.indices.filter { phone[it] in '0'..'9' }
+        val start = positions.map { phone[it] }.joinToString("").indexOf(digits)
+        return if (start < 0) null else positions[start]..positions[start + digits.length - 1]
+    }
+
+    // ── 저장된 명함 다시 확인 ──
+
+    fun recheckIntro(count: Int): String =
+        "예전 방식으로 읽은 명함 ${count}장을 지금 방식으로 다시 읽어 더 정확한 값을 찾아요. " +
+            "명함은 바로 바뀌지 않고, 바뀔 값을 먼저 보고 고를 수 있어요."
+
+    const val RECHECK_RUNNING_NOTE = "앱을 켜 두면 계속해요. 멈추거나 앱을 닫아도 다음에 이어서 할 수 있어요."
+
+    /** 바뀔 값이 있는 명함. 없으면 null */
+    fun suggestionLabel(count: Int): String? = if (count > 0) "바뀔 값이 있는 명함 ${count}장" else null
+
+    /** 다시 확인이 끝났을 때의 안내 */
+    fun recheckResult(state: RecheckState.Finished, suggestions: Int): String {
+        val parts = mutableListOf<String>()
+        if (state.stopped) parts += "중간에 멈췄어요. 남은 명함은 다음에 이어서 할 수 있어요"
+        if (state.checked > 0) {
+            parts += if (suggestions > 0) "명함 ${state.checked}장을 다시 확인했어요" else "명함 ${state.checked}장을 다시 확인했고 바꿀 값이 없어요"
+        }
+        if (state.failed > 0) parts += "${state.failed}장은 사진을 읽지 못했어요"
+        return parts.ifEmpty { listOf("다시 확인할 명함이 없어요") }.joinToString(". ") + "."
+    }
+
+    fun fieldLabel(field: SuggestedField): String = when (field) {
+        SuggestedField.NAME -> "이름"
+        SuggestedField.NAME_EN -> "영문 이름"
+        SuggestedField.COMPANY -> "회사"
+        SuggestedField.DEPARTMENT -> "부서"
+        SuggestedField.JOB_TITLE -> "직함"
+        SuggestedField.ADDRESS -> "주소"
+    }
+
+    const val EMPTY_VALUE = "비어 있음"
 
     /** 마지막 스캔 시각. 0이면 아직 없음 */
     fun lastScanText(timestamp: Long, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -111,9 +185,6 @@ object UiTexts {
     /** 설정 항목: "인식하지 못한 사진 N장" */
     fun unrecognizedLabel(count: Int): String = "인식하지 못한 사진 ${count}장"
 
-    /** 목록 화면 한 줄: 인식하지 못한 사진이 1장 이상일 때만 "인식하지 못한 사진 N장 · 보기", 없으면 null */
-    fun unrecognizedNotice(count: Int): String? =
-        if (count > 0) joinDot(unrecognizedLabel(count), "보기") else null
 
     const val UNRECOGNIZED_GUIDE = "다시 찍어 폴더에 넣거나 '전체 다시 스캔'으로 다시 시도할 수 있어요."
 

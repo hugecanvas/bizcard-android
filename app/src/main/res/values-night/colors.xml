@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 다크 모드에서 앱을 열 때 흰 창이 번쩍이지 않도록 Compose 다크 배경(#121318)과 맞춰요. -->
-    <color name="window_background">#FF121318</color>
+    <!-- 다크 모드에서 앱을 열 때 밝은 창이 번쩍이지 않도록 Compose 머리글 색(ui/theme/Palette.kt)과 맞춰요. -->
+    <color name="window_background">#FF0B2C28</color>
+
+    <!-- 빈 목록 그림(img_empty_wallet) -->
+    <color name="empty_back">#FF3F6F65</color>
+    <color name="empty_card">#FF22322E</color>
+    <color name="empty_card_border">#FF3A524C</color>
+    <color name="empty_line">#FF3A524C</color>
+    <color name="empty_wallet">#FF1B5F58</color>
+    <color name="empty_star">#FFFF9A66</color>
 </resources>

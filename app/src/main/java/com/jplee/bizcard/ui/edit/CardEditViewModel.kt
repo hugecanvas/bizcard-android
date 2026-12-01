@@ -1,5 +1,6 @@
 package com.jplee.bizcard.ui.edit
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,10 +11,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.CardRepository
+import com.jplee.bizcard.domain.CompanyPeers
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.ReviewField
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -42,8 +46,18 @@ class CardEditViewModel(
     var saving by mutableStateOf(false)
         private set
 
-    private var original: BusinessCard? = null
+    private var original by mutableStateOf<BusinessCard?>(null)
     private var originalForm by mutableStateOf<CardForm?>(null)
+
+    /** 같은 회사인지 비교할 다른 명함들 */
+    private var others by mutableStateOf<List<BusinessCard>>(emptyList())
+
+    val imagePath: String? get() = original?.imagePath
+
+    /** 지금 입력한 회사와 다른, 같은 회사 명함들이 쓰는 이름 */
+    val peerName: CompanyPeers.PeerName? by derivedStateOf {
+        original?.let { CompanyPeers.commonName(form.applyTo(it, now = it.updatedAt), others) }
+    }
 
     /** 불러온 값에서 바뀐 게 있는지 */
     val isDirty: Boolean
@@ -69,12 +83,43 @@ class CardEditViewModel(
                 originalForm = loaded
                 form = loaded
                 load = EditLoad.READY
+                others = try {
+                    cardRepository.observeCards().first().filter { it.id != cardId }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList() // 같은 회사 이름을 알려 주지 못할 뿐, 편집은 할 수 있어요.
+                }
             }
         }
     }
 
     fun update(newForm: CardForm) {
         form = newForm
+    }
+
+    /** 확인이 필요하고 아직 고치지 않은 칸인지 */
+    fun isFlagged(field: ReviewField): Boolean =
+        field in original?.review?.fields.orEmpty() && originalForm?.valueOf(field) == form.valueOf(field)
+
+    /** 다르게 읽은 값. 다른 값으로 바꿨으면 원래 값으로도 되돌릴 수 있어요. 지금 값은 빼요. */
+    fun candidates(field: ReviewField): List<String> {
+        val review = original?.review ?: return emptyList()
+        val saved = originalForm?.valueOf(field).orEmpty()
+        val found = review.candidates(field)
+        return (if (found.isEmpty()) emptyList() else found + saved).filter { it.isNotBlank() && it != form.valueOf(field) }.distinct()
+    }
+
+    /** 후보를 칸에 넣어요. 저장해야 명함이 바뀌어요. */
+    fun choose(field: ReviewField, value: String) {
+        form = when (field) {
+            ReviewField.NAME -> form.copy(name = value)
+            ReviewField.COMPANY -> form.copy(company = value)
+        }
+    }
+
+    fun swapNameAndCompany() {
+        form = form.copy(name = form.company, company = form.name)
     }
 
     fun save() {

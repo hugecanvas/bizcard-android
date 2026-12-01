@@ -32,8 +32,13 @@ interface CardRepository {
      * 명함 목록을 관찰해요.
      * @param query 비어 있으면 전체. 이름/영문 이름/회사/부서/직함/이메일/웹사이트/주소/메모 부분 일치,
      *              숫자가 포함되면 하이픈 등을 뺀 전화번호(휴대폰/유선/팩스)도 부분 일치로 찾아요.
+     * @param favoritesFirst 즐겨찾기를 맨 앞에 둘지. 즐겨찾기를 따로 보여 주는 화면은 false로 불러요(v1.2).
      */
-    fun observeCards(query: String = "", sortOrder: SortOrder = SortOrder.NAME): Flow<List<BusinessCard>>
+    fun observeCards(
+        query: String = "",
+        sortOrder: SortOrder = SortOrder.NAME,
+        favoritesFirst: Boolean = true,
+    ): Flow<List<BusinessCard>>
 
     fun observeCard(id: Long): Flow<BusinessCard?>
 

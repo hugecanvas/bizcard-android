@@ -7,11 +7,14 @@ import com.jplee.bizcard.domain.FolderManager
 import com.jplee.bizcard.domain.SettingsRepository
 import com.jplee.bizcard.domain.model.AppSettings
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
 import com.jplee.bizcard.domain.model.SortOrder
+import com.jplee.bizcard.domain.model.SuggestedField
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,8 +46,39 @@ class FakeCardRepository(initial: List<BusinessCard> = emptyList()) : CardReposi
     val deleted = mutableListOf<Long>()
     var deleteError: Throwable? = null
 
-    override fun observeCards(query: String, sortOrder: SortOrder): Flow<List<BusinessCard>> =
-        cards.map { list -> list.filter { query.isBlank() || it.name.contains(query) } }
+    override fun observeCards(query: String, sortOrder: SortOrder, favoritesFirst: Boolean): Flow<List<BusinessCard>> =
+        cards.map { list ->
+            list.filter { query.isBlank() || it.name.contains(query) }.sortedByDescending { favoritesFirst && it.favorite }
+        }
+
+    /** 바뀔 값이 있는 명함(다시 확인) */
+    val suggestions = MutableStateFlow<List<CardSuggestion>>(emptyList())
+    val recheckCount = MutableStateFlow(0)
+    val appliedSuggestions = mutableListOf<Map<Long, Set<SuggestedField>>>()
+    val dismissedSuggestions = mutableListOf<Set<Long>>()
+    var suggestionError: Throwable? = null
+
+    override fun observeSuggestions(): Flow<List<CardSuggestion>> = suggestions
+
+    override fun observeRecheckCount(): Flow<Int> = recheckCount
+
+    override suspend fun applySuggestions(selected: Map<Long, Set<SuggestedField>>): Int {
+        suggestionError?.let { throw it }
+        appliedSuggestions += selected
+        suggestions.update { list ->
+            list.mapNotNull { item ->
+                val rest = item.changes - selected[item.card.id].orEmpty()
+                if (rest.isEmpty()) null else item.copy(changes = rest)
+            }
+        }
+        return selected.values.sumOf { it.size }
+    }
+
+    override suspend fun dismissSuggestions(cardIds: Set<Long>) {
+        suggestionError?.let { throw it }
+        dismissedSuggestions += cardIds
+        suggestions.update { list -> list.filterNot { it.card.id in cardIds } }
+    }
 
     override fun observeCard(id: Long): Flow<BusinessCard?> = cards.map { list -> list.find { it.id == id } }
 
@@ -120,4 +154,16 @@ class FakeCardScanner : CardScanner {
     }
 
     override fun schedulePeriodicScan() = Unit
+
+    override val recheckState = MutableStateFlow<RecheckState>(RecheckState.Idle)
+    var recheckStarts = 0
+    var recheckStops = 0
+
+    override fun startRecheck() {
+        recheckStarts++
+    }
+
+    override fun stopRecheck() {
+        recheckStops++
+    }
 }

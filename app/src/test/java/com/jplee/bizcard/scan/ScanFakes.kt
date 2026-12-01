@@ -110,7 +110,7 @@ internal class FakeCardRepository : CardRepository {
     val failGetCardIds = mutableSetOf<Long>()
     private var nextId = 1L
 
-    override fun observeCards(query: String, sortOrder: SortOrder): Flow<List<BusinessCard>> =
+    override fun observeCards(query: String, sortOrder: SortOrder, favoritesFirst: Boolean): Flow<List<BusinessCard>> =
         flowOf(cards.values.toList())
 
     override fun observeCard(id: Long): Flow<BusinessCard?> = flowOf(cards[id])

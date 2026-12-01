@@ -1,11 +1,15 @@
 package com.jplee.bizcard.ui.common
 
+import com.jplee.bizcard.domain.CompanyPeers
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportRecord
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.RecheckState
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
-import com.jplee.bizcard.domain.model.SortOrder
+import com.jplee.bizcard.domain.model.SuggestedField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -66,20 +70,61 @@ class UiTextsTest {
 
     @Test
     fun `빈 상태는 갤러리에서 넣는 방법을 안내하고 검색 결과 없음과 구분된다`() {
-        val empty = UiTexts.emptyCardsMessage("명함")
-        assertTrue(empty.startsWith("아직 명함이 없어요."))
-        assertTrue(empty.contains("갤러리 앱에서 명함 사진을 '명함' 폴더(앨범)로 옮기거나 복사하면 자동으로 등록돼요."))
-        assertTrue(UiTexts.emptyCardsMessage("거래처").contains("'거래처' 폴더(앨범)"))
-        assertTrue(UiTexts.emptyCardsMessage(null).contains("'명함' 폴더(앨범)"))
+        assertEquals("갤러리 앱에서 명함 사진을 '명함' 폴더(앨범)로 옮기거나 복사하면 자동으로 등록돼요.", UiTexts.galleryHint("명함"))
+        assertTrue(UiTexts.galleryHint("거래처").contains("'거래처' 폴더(앨범)"))
+        assertTrue(UiTexts.galleryHint(null).contains("'명함' 폴더(앨범)"))
         assertEquals("'김가'에 맞는 명함이 없어요.", UiTexts.noSearchResultMessage(" 김가 "))
     }
 
     @Test
-    fun `개수 표시와 정렬 안내`() {
+    fun `개수 표시`() {
         assertEquals("전체 12장", UiTexts.countLabel(total = 12, shown = 12, query = ""))
         assertEquals("검색 결과 2장 · 전체 12장", UiTexts.countLabel(total = 12, shown = 2, query = "김"))
-        assertTrue(UiTexts.sortHint(SortOrder.NAME).contains("즐겨찾기가 먼저"))
-        assertTrue(UiTexts.sortHint(SortOrder.RECENT).contains("등록한 순서"))
+        assertEquals("확인 필요 3장 · 전체 12장", UiTexts.reviewCountLabel(total = 12, shown = 3))
+    }
+
+    @Test
+    fun `확인이 필요한 명함 안내`() {
+        assertEquals(null, UiTexts.reviewNotice(0))
+        assertEquals("확인이 필요한 명함 3장", UiTexts.reviewNotice(3))
+        assertEquals(null, UiTexts.reviewMessage(CardReview(nameCandidates = listOf("김가산"))))
+        assertEquals("이름을 제대로 읽었는지 확인해 주세요.", UiTexts.reviewMessage(CardReview(setOf(ReviewField.NAME))))
+        assertEquals("회사 이름을 제대로 읽었는지 확인해 주세요.", UiTexts.reviewMessage(CardReview(setOf(ReviewField.COMPANY))))
+        assertEquals("이름과 회사 이름을 제대로 읽었는지 확인해 주세요.", UiTexts.reviewMessage(CardReview(ReviewField.entries.toSet())))
+        assertEquals("같은 회사 명함 3장에는 '가상누리'로 되어 있어요", UiTexts.peerMessage(CompanyPeers.PeerName("가상누리", 3)))
+        assertEquals(
+            listOf("가상누리로", "가상전산으로", "가상메탈로", "가상전기(주)로", "Gasang로"),
+            listOf("가상누리", "가상전산", "가상메탈", "가상전기(주)", "Gasang").map(UiTexts::toward),
+        )
+    }
+
+    @Test
+    fun `검색어와 일치하는 곳`() {
+        assertEquals(0..1, UiTexts.matchRange("가상누리 · 팀장", " 가상 "))
+        assertEquals(3..6, UiTexts.matchRange("Mr Kim.", "kim."))
+        assertEquals(null, UiTexts.matchRange("가상누리", "ㄱㅅ"))
+        assertEquals(null, UiTexts.matchRange("가상누리", "  "))
+        assertEquals("하이픈을 사이에 둔 숫자", 2..7, UiTexts.phoneMatchRange("010-0000-1234", "0-0000"))
+        assertEquals(9..12, UiTexts.phoneMatchRange("010-0000-1234", "1234"))
+        assertEquals(null, UiTexts.phoneMatchRange("010-0000-1234", "1"))
+        assertEquals(null, UiTexts.phoneMatchRange("010-0000-1234", "가상"))
+        assertEquals(null, UiTexts.phoneMatchRange("", "1234"))
+    }
+
+    @Test
+    fun `저장된 명함 다시 확인 안내`() {
+        assertTrue(UiTexts.recheckIntro(12).contains("명함 12장"))
+        assertTrue(UiTexts.recheckIntro(12).contains("바로 바뀌지 않고"))
+        assertEquals(null, UiTexts.suggestionLabel(0))
+        assertEquals("바뀔 값이 있는 명함 5장", UiTexts.suggestionLabel(5))
+        assertEquals("명함 12장을 다시 확인했어요.", UiTexts.recheckResult(RecheckState.Finished(12, 0, false), 5))
+        assertEquals("명함 12장을 다시 확인했고 바꿀 값이 없어요.", UiTexts.recheckResult(RecheckState.Finished(12, 0, false), 0))
+        assertEquals(
+            "중간에 멈췄어요. 남은 명함은 다음에 이어서 할 수 있어요. 명함 2장을 다시 확인했어요. 1장은 사진을 읽지 못했어요.",
+            UiTexts.recheckResult(RecheckState.Finished(2, 1, true), 1),
+        )
+        assertEquals("다시 확인할 명함이 없어요.", UiTexts.recheckResult(RecheckState.Finished(0, 0, false), 0))
+        assertEquals(SuggestedField.entries.size, SuggestedField.entries.map(UiTexts::fieldLabel).toSet().size)
     }
 
     @Test
@@ -103,10 +148,8 @@ class UiTextsTest {
 
     @Test
     fun `목록 화면 한 줄은 인식하지 못한 사진이 1장 이상일 때만 보여요`() {
-        assertEquals(null, UiTexts.unrecognizedNotice(0))
-        assertEquals(null, UiTexts.unrecognizedNotice(-1))
-        assertEquals("인식하지 못한 사진 1장 · 보기", UiTexts.unrecognizedNotice(1))
-        assertEquals("인식하지 못한 사진 12장 · 보기", UiTexts.unrecognizedNotice(12))
+        assertEquals("인식하지 못한 사진 1장", UiTexts.unrecognizedLabel(1))
+        assertEquals("인식하지 못한 사진 12장", UiTexts.unrecognizedLabel(12))
     }
 
     @Test

@@ -4,9 +4,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-/** 즐겨찾기 별 색 (진한 앰버). 흰 배경 대비 약 3.8:1, 다크 배경 대비 약 4.9:1이라 비텍스트 기준 3:1을 넘어요. */
-const val FAVORITE_STAR_ARGB: Long = 0xFFB07800
-
 /** WCAG 2.x 대비 계산 (순수 로직, 단위 테스트용). 색은 0xAARRGGBB, 알파는 무시해요. */
 object ColorContrast {
 

@@ -43,13 +43,36 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 목록 결과. query/sortOrder는 이 결과를 만든 조건이에요 (빈 상태 문구 구분, 맨 위로 이동 판단). */
-data class CardListResult(val query: String, val sortOrder: SortOrder, val cards: List<BusinessCard>)
+/**
+ * 목록 결과. query/sortOrder/reviewOnly는 이 결과를 만든 조건이에요 (빈 상태 문구 구분, 맨 위로 이동 판단).
+ * @param reviewOnly 확인이 필요한 명함만 보는 중인지
+ */
+data class CardListResult(
+    val query: String,
+    val sortOrder: SortOrder,
+    val cards: List<BusinessCard>,
+    val reviewOnly: Boolean = false,
+) {
+    /** 검색하거나 거르지 않은 전체 목록인지. 이때만 즐겨찾기를 위에 따로 보여줘요. */
+    val isFullList: Boolean get() = query.isBlank() && !reviewOnly
+}
+
+/**
+ * 조건과 상관없는 전체 요약
+ * @param favorites 이름순 즐겨찾기
+ */
+data class CardSummary(val total: Int, val favorites: List<BusinessCard>, val reviewCount: Int) {
+    companion object {
+        fun of(cards: List<BusinessCard>) =
+            CardSummary(cards.size, cards.filter { it.favorite }, cards.count { it.review.isNeeded })
+    }
+}
 
 /** 스낵바 동작 */
 enum class SnackAction(val label: String) {
@@ -85,17 +108,27 @@ class CardListViewModel(
     val sortOrder: StateFlow<SortOrder> =
         sortOrderFlow.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SortOrder.NAME)
 
-    /** null이면 아직 불러오는 중 */
-    val result: StateFlow<CardListResult?> =
-        combine(queryFlow, sortOrderFlow) { q, order -> q to order }
-            .flatMapLatest { (q, order) ->
-                cardRepository.observeCards(q, order).map { CardListResult(q, order, it) }
-            }
+    private val reviewOnly = MutableStateFlow(false)
+
+    /** 전체 명함 수, 즐겨찾기, 확인이 필요한 명함 수. null이면 아직 불러오는 중 */
+    val summary: StateFlow<CardSummary?> =
+        cardRepository.observeCards("", SortOrder.NAME)
+            .map(CardSummary::of)
+            // 확인할 명함이 없어지면 "확인 필요" 목록에서 전체 목록으로 돌아가요.
+            .onEach { if (it.reviewCount == 0) reviewOnly.value = false }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val totalCount: StateFlow<Int?> =
-        cardRepository.observeCards("", SortOrder.NAME)
-            .map { it.size }
+    /**
+     * null이면 아직 불러오는 중.
+     * 전체 목록에서는 즐겨찾기가 위에 따로 보이므로 섞어서 정렬하고, 검색·확인 필요 목록에서는 즐겨찾기가 먼저예요.
+     */
+    val result: StateFlow<CardListResult?> =
+        combine(queryFlow, sortOrderFlow, reviewOnly) { q, order, review -> Triple(q, order, review) }
+            .flatMapLatest { (q, order, review) ->
+                cardRepository.observeCards(q, order, favoritesFirst = q.isNotBlank() || review).map { cards ->
+                    CardListResult(q, order, if (review) cards.filter { it.review.isNeeded } else cards, review)
+                }
+            }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val scanState: StateFlow<ScanState> = cardScanner.state
@@ -189,12 +222,24 @@ class CardListViewModel(
 
     fun dismissRescan() = rescan.dismiss()
 
+    /** 검색하면 "확인 필요" 목록이 아니라 전체에서 찾아요. */
     fun onQueryChange(value: String) {
         query = value
         queryFlow.value = value
+        if (value.isNotBlank()) reviewOnly.value = false
     }
 
     fun clearQuery() = onQueryChange("")
+
+    /** 확인이 필요한 명함만 보기 */
+    fun showReviewOnly() {
+        onQueryChange("")
+        reviewOnly.value = true
+    }
+
+    fun showAll() {
+        reviewOnly.value = false
+    }
 
     fun setSortOrder(order: SortOrder) {
         viewModelScope.launch { settingsRepository.setSortOrder(order) }
@@ -203,6 +248,7 @@ class CardListViewModel(
     /** 새 명함 스낵바의 "보기": 검색어를 지우고 최근순으로 바꾼 뒤 맨 위로 */
     fun showNewest() {
         onQueryChange("")
+        showAll()
         _scrollToTopRequested.value = true
         setSortOrder(SortOrder.RECENT)
     }

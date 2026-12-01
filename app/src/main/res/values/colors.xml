@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="window_background">#FFFFFFFF</color>
-    <color name="ic_launcher_background">#FF1F4FD8</color>
+    <!-- 앱을 열 때 흰 창이 번쩍이지 않도록 Compose 머리글 색(ui/theme/Palette.kt)과 맞춰요. -->
+    <color name="window_background">#FF0D4A45</color>
+    <color name="ic_launcher_background">#FF0D4A45</color>
+
+    <!-- 빈 목록 그림(img_empty_wallet) -->
+    <color name="empty_back">#FFA9D5C7</color>
+    <color name="empty_card">#FFF4FAF7</color>
+    <color name="empty_card_border">#FFBFE0D5</color>
+    <color name="empty_line">#FFDCEFE8</color>
+    <color name="empty_wallet">#FF11645C</color>
+    <color name="empty_star">#FFFFB48A</color>
 </resources>

@@ -1,5 +1,7 @@
 package com.jplee.bizcard.ui.detail
 
+import com.jplee.bizcard.domain.model.CardReview
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.ui.testing.FakeCardRepository
 import com.jplee.bizcard.ui.testing.FakeCardScanner
 import com.jplee.bizcard.ui.testing.MainDispatcherRule
@@ -111,6 +113,20 @@ class CardDetailViewModelTest {
         assertFalse(vm.reprocessing.value)
         vm.requestDelete()
         assertEquals(DetailConfirm.DELETE, vm.pendingConfirm.value)
+    }
+
+    @Test
+    fun `맞아요를 누르면 값은 그대로 두고 확인 표시와 후보만 지운다`() = runTest(main.dispatcher) {
+        val unsure = sampleCard(id = 1).copy(review = CardReview(setOf(ReviewField.NAME), listOf("김가산")))
+        val repo = FakeCardRepository(listOf(unsure))
+        val vm = viewModel(repo)
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+
+        vm.confirmReview()
+        runCurrent()
+
+        assertEquals(listOf(unsure.copy(review = CardReview.NONE)), repo.cards.value)
     }
 
     @Test

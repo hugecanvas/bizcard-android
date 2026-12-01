@@ -2,6 +2,7 @@ package com.jplee.bizcard.scan
 
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.CompanyNames
+import com.jplee.bizcard.domain.CompanyPeers
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ParsedCardFields

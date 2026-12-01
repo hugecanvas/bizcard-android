@@ -1,26 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 명함 모양 런처 아이콘 (108dp 적응형 아이콘, 안전 영역 66dp 안쪽에 그려요) -->
+<!-- 옥색 지갑에 꽂힌 명함 (108dp 적응형 아이콘, 지름 66dp 안전 영역 안쪽에 그려요) -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- 카드 본체 -->
+    <!-- 지갑 안쪽 -->
+    <path
+        android:fillColor="#FF11645C"
+        android:pathData="M28.04,54V50.1A5.72,5.72 0,0 1,33.76 44.38H74.24A5.72,5.72 0,0 1,79.96 50.1V54Z" />
+    <!-- 명함 -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M30,38h48a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-48a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z" />
-    <!-- 프로필 원 -->
+        android:pathData="M31.78,57.5V37.12A6.6,6.6 0,0 1,38.38 30.52H69.62A6.6,6.6 0,0 1,76.22 37.12V57.5Z" />
+    <!-- 사람 -->
     <path
-        android:fillColor="#FF1F4FD8"
-        android:pathData="M42,51m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
-    <!-- 텍스트 줄 -->
+        android:fillColor="#FF0D4A45"
+        android:pathData="M45.2,39.2m-4.4,0a4.4,4.4 0,1 1,8.8 0a4.4,4.4 0,1 1,-8.8 0" />
     <path
-        android:fillColor="#FF1F4FD8"
-        android:pathData="M54,47h20v3h-20z" />
+        android:fillColor="#FF0D4A45"
+        android:pathData="M37.39,49.99A5.94,5.94 0,0 1,43.33 44.05H47.07A5.94,5.94 0,0 1,53.01 49.99A1.54,1.54 0,0 1,51.47 51.53H38.93A1.54,1.54 0,0 1,37.39 49.99Z" />
+    <!-- 글자 줄 -->
     <path
-        android:fillColor="#FF9DB4F2"
-        android:pathData="M54,53h16v3h-16z" />
+        android:fillColor="#FFA9D5C7"
+        android:pathData="M56.04,40.75H69.56A2.035,2.035 0,0 1,69.56 44.82H56.04A2.035,2.035 0,0 1,56.04 40.75Z" />
+    <!-- 지갑 앞면 -->
     <path
-        android:fillColor="#FF9DB4F2"
-        android:pathData="M34,62h40v3h-40z" />
+        android:fillColor="#FFA9D5C7"
+        android:pathData="M28.04,50.1Q54,63.3 79.96,50.1V69.46A8.03,8.03 0,0 1,71.93 77.49H36.07A8.03,8.03 0,0 1,28.04 69.46Z" />
+    <!-- 별 (테두리를 둥글게 이어 끝을 둥글려요) -->
+    <path
+        android:fillColor="#FFF0763F"
+        android:pathData="M54,60.7L55.79,63.93L59.42,64.64L56.9,67.34L57.35,71.01L54,69.45L50.65,71.01L51.1,67.34L48.58,64.64L52.21,63.93Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#FFF0763F"
+        android:strokeLineJoin="round" />
 </vector>

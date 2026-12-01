@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,20 +32,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.jplee.bizcard.ui.theme.FAVORITE_STAR_ARGB
+import com.jplee.bizcard.ui.theme.LocalWalletColors
 import java.io.File
-
-/** 즐겨찾기 별 색 (흰 배경 대비 3:1 이상인 진한 앰버) */
-val FavoriteStarColor = Color(FAVORITE_STAR_ARGB)
 
 /**
  * 앱 내부에 복사된 명함 이미지를 보여줘요. 경로가 없거나 파일을 읽지 못하면 아이콘을 보여줘요.
@@ -88,11 +88,11 @@ fun CardImage(
 }
 
 @Composable
-fun FavoriteStar(modifier: Modifier = Modifier, size: Dp = 18.dp) {
+fun FavoriteStar(modifier: Modifier = Modifier, size: Dp = 18.dp, tint: Color = LocalWalletColors.current.star) {
     Icon(
         imageVector = Icons.Filled.Star,
         contentDescription = "즐겨찾기",
-        tint = FavoriteStarColor,
+        tint = tint,
         modifier = modifier.size(size),
     )
 }
@@ -120,21 +120,44 @@ fun StatusBannerView(
 @Composable
 fun ScanProgressBanner(banner: StatusBanner.Progress, modifier: Modifier = Modifier) {
     Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-            Text(banner.text, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.size(8.dp))
-            LinearProgressIndicator(
-                progress = { (banner.processed.toFloat() / banner.total).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth(),
-            )
+        ProgressLine(
+            title = banner.text.substringBeforeLast(' '),
+            processed = banner.processed,
+            total = banner.total,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+        )
+    }
+}
+
+/** 제목과 "3/10", 그 아래의 진행 막대. TalkBack은 한 번에 읽어요. */
+@Composable
+fun ProgressLine(title: String, processed: Int, total: Int, modifier: Modifier = Modifier) {
+    Column(modifier.semantics(mergeDescendants = true) {}) {
+        Row(Modifier.fillMaxWidth()) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (total > 0) {
+                Text("$processed/$total", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            }
         }
+        Spacer(Modifier.height(10.dp))
+        LinearProgressIndicator(
+            progress = { if (total > 0) (processed.toFloat() / total).coerceIn(0f, 1f) else 0f },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = LocalWalletColors.current.progressTrack,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp)),
+        )
     }
 }
 
@@ -150,7 +173,7 @@ fun ErrorBanner(
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier
             .fillMaxWidth()
             .semantics { liveRegion = LiveRegionMode.Polite },

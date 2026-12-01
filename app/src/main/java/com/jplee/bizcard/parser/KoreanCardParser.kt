@@ -192,11 +192,12 @@ class KoreanCardParser : CardParser {
         var department = ""
         var title = ""
         for (row in rows) {
-            val isNameRow = row === name?.row
+            val isNameRow = name != null && row === name.row
             if (row === picked.company?.row || row.kind != LineKind.TEXT && !isNameRow || row.exploded && row.joined == 0) continue
-            val inName = isNameRow && name != null && name.words.isNotEmpty()
-            val text = if (isNameRow && !inName) row.text.replace(name?.value.orEmpty(), " ").trim() else row.text
-            val tokens = if (inName) wordsBesideName(name!!) else text.split(words).filter(String::isNotBlank)
+            // 한글 이름은 낱말 단위로, 영문·한자 이름은 글자로 빼요.
+            val inName = isNameRow && name.words.isNotEmpty()
+            val text = if (isNameRow && !inName) row.text.replace(name.value, " ").trim() else row.text
+            val tokens = if (inName) wordsBesideName(name) else text.split(words).filter(String::isNotBlank)
             val job = tokens.filter(Dict::isTitleToken)
             val others = tokens.filterNot(Dict::isTitleToken)
             val dept = others.firstOrNull { Dict.isDeptToken(it) || it.trimEnd('.').lowercase() in Dict.ENGLISH_DEPT_WORDS }

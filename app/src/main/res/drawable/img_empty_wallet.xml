@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 빈 목록 그림: 명함이 꽂힌 지갑. 색은 밝은 화면과 어두운 화면이 달라요(values, values-night). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="176dp"
+    android:height="176dp"
+    android:viewportWidth="176"
+    android:viewportHeight="176">
+    <!-- 뒤쪽 명함 -->
+    <path
+        android:fillColor="@color/empty_back"
+        android:pathData="M36,40V18A16,16 0,0 1,52 2H124A16,16 0,0 1,140 18V40Z" />
+    <!-- 앞쪽 명함 -->
+    <path
+        android:fillColor="@color/empty_card"
+        android:pathData="M23,110V32A14,14 0,0 1,37 18H139A14,14 0,0 1,153 32V110Z"
+        android:strokeWidth="2"
+        android:strokeColor="@color/empty_card_border" />
+    <!-- 사람 -->
+    <path
+        android:fillColor="@color/empty_back"
+        android:pathData="M60,48m-12,0a12,12 0,1 1,24 0a12,12 0,1 1,-24 0" />
+    <path
+        android:fillColor="@color/empty_back"
+        android:pathData="M39,80A21,16 0,0 1,81 80V82H39Z" />
+    <!-- 글자 줄 -->
+    <path
+        android:fillColor="@color/empty_line"
+        android:pathData="M99,43H133A5,5 0,0 1,133 53H99A5,5 0,0 1,99 43Z" />
+    <path
+        android:fillColor="@color/empty_line"
+        android:pathData="M99,61H120A5,5 0,0 1,120 71H99A5,5 0,0 1,99 61Z" />
+    <!-- 지갑 앞면 -->
+    <path
+        android:fillColor="@color/empty_wallet"
+        android:pathData="M2,74Q88,130 174,74V158A16,16 0,0 1,158 174H18A16,16 0,0 1,2 158Z" />
+    <!-- 별 -->
+    <path
+        android:fillColor="@color/empty_star"
+        android:pathData="M88,119L93.6,129.1L105,131.3L97.1,139.8L98.5,151.3L88,146.4L77.5,151.3L78.9,139.8L71,131.3L82.4,129.1Z"
+        android:strokeWidth="5"
+        android:strokeColor="@color/empty_star"
+        android:strokeLineJoin="round" />
+</vector>

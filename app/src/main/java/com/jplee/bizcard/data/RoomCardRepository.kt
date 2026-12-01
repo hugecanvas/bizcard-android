@@ -36,7 +36,7 @@ class RoomCardRepository(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : CardRepository {
 
-    override fun observeCards(query: String, sortOrder: SortOrder): Flow<List<BusinessCard>> {
+    override fun observeCards(query: String, sortOrder: SortOrder, favoritesFirst: Boolean): Flow<List<BusinessCard>> {
         val search = SearchText.classify(query)
         val source = if (search == null) {
             cardDao.observeAll()
@@ -44,7 +44,7 @@ class RoomCardRepository(
             cardDao.search(search.textPattern, search.digitsPattern, search.initialsPattern)
         }
         return source
-            .map { entities -> CardOrdering.sort(entities.map { it.toDomain() }, sortOrder) }
+            .map { entities -> CardOrdering.sort(entities.map { it.toDomain() }, sortOrder, favoritesFirst) }
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
     }

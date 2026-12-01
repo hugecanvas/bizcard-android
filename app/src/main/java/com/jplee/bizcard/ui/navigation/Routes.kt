@@ -6,6 +6,9 @@ object Routes {
     const val CARDS = "cards"
     const val SETTINGS = "settings"
 
+    /** 저장된 명함을 다시 확인해 찾은 값 고르기(v1.2) */
+    const val SUGGESTIONS = "suggestions"
+
     const val ARG_ID = "id"
     const val CARD_DETAIL = "card/{$ARG_ID}"
     const val CARD_EDIT = "card/{$ARG_ID}/edit"

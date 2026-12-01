@@ -22,7 +22,9 @@ import com.jplee.bizcard.ui.edit.CardEditScreen
 import com.jplee.bizcard.ui.navigation.Routes
 import com.jplee.bizcard.ui.onboarding.OnboardingScreen
 import com.jplee.bizcard.ui.settings.SettingsScreen
+import com.jplee.bizcard.ui.suggestions.SuggestionsScreen
 import com.jplee.bizcard.ui.theme.BizCardTheme
+import com.jplee.bizcard.ui.theme.LocalWalletColors
 
 /**
  * 앱 최상위 화면. MainActivity가 이 함수만 호출하므로 시그니처를 유지해요.
@@ -31,7 +33,12 @@ import com.jplee.bizcard.ui.theme.BizCardTheme
 @Composable
 fun BizCardRoot(container: AppContainer) {
     BizCardTheme {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        // 설정을 읽는 동안에도 화면 머리글과 같은 색이라 흰 화면이 번쩍이지 않아요.
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = LocalWalletColors.current.header,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ) {
             val rootVm: RootViewModel = viewModel(factory = RootViewModel.factory(container))
             val startRoute by rootVm.startRoute.collectAsStateWithLifecycle()
             startRoute?.let { BizCardNavHost(container = container, startRoute = it) }
@@ -85,6 +92,13 @@ private fun BizCardNavHost(container: AppContainer, startRoute: String) {
         }
         composable(Routes.SETTINGS) { entry ->
             SettingsScreen(
+                container = container,
+                onBack = { navController.popIfCurrent(entry) },
+                onOpenSuggestions = { if (navController.isCurrent(entry)) navController.navigate(Routes.SUGGESTIONS) },
+            )
+        }
+        composable(Routes.SUGGESTIONS) { entry ->
+            SuggestionsScreen(
                 container = container,
                 onBack = { navController.popIfCurrent(entry) },
             )

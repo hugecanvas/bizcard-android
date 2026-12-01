@@ -63,6 +63,18 @@ class CardOrderingTest {
     }
 
     @Test
+    fun favoritesCanBeMixedWithOthers() {
+        val cards = listOf(
+            card(id = 1, name = "나가상", favorite = true, createdAt = 1),
+            card(id = 2, name = "가가상", createdAt = 2),
+            card(id = 3, name = "다가상", createdAt = 3),
+        )
+        assertEquals(listOf(2L, 1L, 3L), CardOrdering.sort(cards, SortOrder.NAME, favoritesFirst = false).map { it.id })
+        assertEquals(listOf(3L, 2L, 1L), CardOrdering.sort(cards, SortOrder.RECENT, favoritesFirst = false).map { it.id })
+        assertEquals(listOf(1L, 2L, 3L), CardOrdering.sort(cards, SortOrder.NAME).map { it.id })
+    }
+
+    @Test
     fun name_sameNameTieBreaksByNewestThenId() {
         val cards = listOf(
             card(1, name = "김가상", createdAt = 100),

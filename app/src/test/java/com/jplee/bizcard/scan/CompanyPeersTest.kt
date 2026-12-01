@@ -1,5 +1,6 @@
 package com.jplee.bizcard.scan
 
+import com.jplee.bizcard.domain.CompanyPeers
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ReviewField
@@ -44,6 +45,17 @@ class CompanyPeersTest {
         assertNull("비슷하지 않은 이름으로는 바꾸지 않아요", CompanyPeers.suggestionFor(names[0], names))
         assertEquals("후보로는 보여 줘요", "가상전기", CompanyPeers.agreedName(names[0], names))
         assertNull("한 장뿐이면 후보로도 보여 주지 않아요", CompanyPeers.agreedName(names[0], names.take(2)))
+    }
+
+    @Test
+    fun `편집 화면에는 같은 회사 명함들이 쓰는 다른 이름과 장수를 알려 줘요`() {
+        val all = listOf(card(1, "BEST PARTNER"), card(2, "가상전기"), card(3, "(주)가상전기"), card(4, "가상전거"))
+        assertEquals(CompanyPeers.PeerName("(주)가상전기", 2), CompanyPeers.commonName(all[0], all))
+        assertEquals(CompanyPeers.PeerName("(주)가상전기", 2), CompanyPeers.commonName(all[3], all))
+        assertEquals("비어 있어도 알려 줘요", 2, CompanyPeers.commonName(card(5, ""), all)?.cards)
+        assertNull("가장 흔한 이름이면 알릴 것이 없어요", CompanyPeers.commonName(all[1], all.filter { it.id != 4L }))
+        assertNull("한 장뿐인 전혀 다른 이름", CompanyPeers.commonName(all[0], all.take(2)))
+        assertEquals("한 장이라도 비슷한 이름", "가상전거", CompanyPeers.commonName(all[1], listOf(all[1], all[3]))?.company)
     }
 
     @Test

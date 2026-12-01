@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 테마 아이콘(Android 13 이상)용 한 가지 색 지갑. 색은 시스템이 입혀서 사람·줄·별을 구멍으로 나타내요. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M31.78,49.86V37.12A6.6,6.6 0,0 1,38.38 30.52H69.62A6.6,6.6 0,0 1,76.22 37.12V49.86Q54,59.54 31.78,49.86Z
+            M45.2,39.2m-4.4,0a4.4,4.4 0,1 1,8.8 0a4.4,4.4 0,1 1,-8.8 0
+            M37.39,49.99A5.94,5.94 0,0 1,43.33 44.05H47.07A5.94,5.94 0,0 1,53.01 49.99A1.54,1.54 0,0 1,51.47 51.53H38.93A1.54,1.54 0,0 1,37.39 49.99Z
+            M56.04,40.75H69.56A2.035,2.035 0,0 1,69.56 44.82H56.04A2.035,2.035 0,0 1,56.04 40.75Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillType="evenOdd"
+        android:pathData="M28.04,50.1Q54,63.3 79.96,50.1V69.46A8.03,8.03 0,0 1,71.93 77.49H36.07A8.03,8.03 0,0 1,28.04 69.46Z
+            M54,59.7L56.12,63.48L60.37,64.33L57.43,67.52L57.94,71.82L54,70L50.06,71.82L50.57,67.52L47.63,64.33L51.88,63.48Z" />
+</vector>

@@ -1,78 +1,94 @@
 package com.jplee.bizcard.ui.theme
 
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-/** 브랜드 블루(#1F4FD8)를 시드로 만든 Material 3 색상 팔레트예요. */
-internal val BrandBlue = Color(0xFF1F4FD8)
+/** Material 색상표에 없는 명함첩의 색([Palette]). 화면에서는 [BizCardTheme]의 `LocalWalletColors.current`로 써요. */
+@Immutable
+class WalletColors(palette: Palette) {
+    val header = Color(palette.header)
+    val onHeader = Color(palette.onHeader)
+    val onHeaderMuted = Color(palette.onHeaderMuted)
+    val headerField = Color(palette.headerField)
+    val onHeaderField = Color(palette.onHeaderField)
+    val headerStar = Color(palette.headerStar)
+    val page = Color(palette.page)
+    val card = Color(palette.card)
+    val photoBorder = Color(palette.photoBorder)
+    val fieldBorder = Color(palette.fieldBorder)
+    val star = Color(palette.star)
+    val attention = Color(palette.attention)
+    val attentionContainer = Color(palette.attentionContainer)
+    val attentionField = Color(palette.attentionField)
+    val attentionBorder = Color(palette.attentionBorder)
+    val progressTrack = Color(palette.progressTrack)
+    val toggle = Color(palette.toggle)
+    val toggleSelected = Color(palette.toggleSelected)
+    val onToggleSelected = Color(palette.onToggleSelected)
+    val cardShadow = Color(palette.cardShadow)
+}
 
-// 라이트
-internal val LightPrimary = BrandBlue
-internal val LightOnPrimary = Color(0xFFFFFFFF)
-internal val LightPrimaryContainer = Color(0xFFDCE1FF)
-internal val LightOnPrimaryContainer = Color(0xFF001550)
-internal val LightSecondary = Color(0xFF595D72)
-internal val LightOnSecondary = Color(0xFFFFFFFF)
-internal val LightSecondaryContainer = Color(0xFFDEE1F9)
-internal val LightOnSecondaryContainer = Color(0xFF161B2C)
-internal val LightTertiary = Color(0xFF75546F)
-internal val LightOnTertiary = Color(0xFFFFFFFF)
-internal val LightTertiaryContainer = Color(0xFFFFD7F5)
-internal val LightOnTertiaryContainer = Color(0xFF2C1229)
-internal val LightError = Color(0xFFBA1A1A)
-internal val LightOnError = Color(0xFFFFFFFF)
-internal val LightErrorContainer = Color(0xFFFFDAD6)
-internal val LightOnErrorContainer = Color(0xFF410002)
-internal val LightBackground = Color(0xFFFAF8FF)
-internal val LightOnBackground = Color(0xFF1A1B21)
-internal val LightSurface = Color(0xFFFAF8FF)
-internal val LightOnSurface = Color(0xFF1A1B21)
-internal val LightSurfaceVariant = Color(0xFFE2E1EC)
-internal val LightOnSurfaceVariant = Color(0xFF45464F)
-internal val LightOutline = Color(0xFF767680)
-internal val LightOutlineVariant = Color(0xFFC6C5D0)
-internal val LightInverseSurface = Color(0xFF2F3036)
-internal val LightInverseOnSurface = Color(0xFFF1F0F7)
-internal val LightInversePrimary = Color(0xFFB6C4FF)
-internal val LightSurfaceDim = Color(0xFFDAD9E0)
-internal val LightSurfaceBright = Color(0xFFFAF8FF)
-internal val LightSurfaceContainerLowest = Color(0xFFFFFFFF)
-internal val LightSurfaceContainerLow = Color(0xFFF4F3FA)
-internal val LightSurfaceContainer = Color(0xFFEEEDF4)
-internal val LightSurfaceContainerHigh = Color(0xFFE8E7EF)
-internal val LightSurfaceContainerHighest = Color(0xFFE3E1E9)
+internal val LightWalletColors = WalletColors(Palette.Light)
+internal val DarkWalletColors = WalletColors(Palette.Dark)
 
-// 다크
-internal val DarkPrimary = Color(0xFFB6C4FF)
-internal val DarkOnPrimary = Color(0xFF00287D)
-internal val DarkPrimaryContainer = Color(0xFF0039B0)
-internal val DarkOnPrimaryContainer = Color(0xFFDCE1FF)
-internal val DarkSecondary = Color(0xFFC2C5DD)
-internal val DarkOnSecondary = Color(0xFF2B3042)
-internal val DarkSecondaryContainer = Color(0xFF424659)
-internal val DarkOnSecondaryContainer = Color(0xFFDEE1F9)
-internal val DarkTertiary = Color(0xFFE3BADA)
-internal val DarkOnTertiary = Color(0xFF43273F)
-internal val DarkTertiaryContainer = Color(0xFF5C3D57)
-internal val DarkOnTertiaryContainer = Color(0xFFFFD7F5)
-internal val DarkError = Color(0xFFFFB4AB)
-internal val DarkOnError = Color(0xFF690005)
-internal val DarkErrorContainer = Color(0xFF93000A)
-internal val DarkOnErrorContainer = Color(0xFFFFDAD6)
-internal val DarkBackground = Color(0xFF121318)
-internal val DarkOnBackground = Color(0xFFE3E1E9)
-internal val DarkSurface = Color(0xFF121318)
-internal val DarkOnSurface = Color(0xFFE3E1E9)
-internal val DarkSurfaceVariant = Color(0xFF45464F)
-internal val DarkOnSurfaceVariant = Color(0xFFC6C5D0)
-internal val DarkOutline = Color(0xFF90909A)
-internal val DarkOutlineVariant = Color(0xFF45464F)
-internal val DarkInverseSurface = Color(0xFFE3E1E9)
-internal val DarkInverseOnSurface = Color(0xFF2F3036)
-internal val DarkInversePrimary = BrandBlue
-internal val DarkSurfaceDim = Color(0xFF121318)
-internal val DarkSurfaceBright = Color(0xFF38393F)
-internal val DarkSurfaceContainerLowest = Color(0xFF0D0E13)
-internal val DarkSurfaceContainerLow = Color(0xFF1A1B21)
-internal val DarkSurfaceContainer = Color(0xFF1E1F25)
-internal val DarkSurfaceContainerHigh = Color(0xFF292A2F)
-internal val DarkSurfaceContainerHighest = Color(0xFF34343A)
+val LocalWalletColors = staticCompositionLocalOf { LightWalletColors }
+
+internal val LightColors: ColorScheme = with(Palette.Light) {
+    lightColorScheme().withPalette(
+        this,
+        // 대화상자·메뉴·아래쪽 시트처럼 떠 있는 바탕
+        containers = listOf(0xFFFFFFFF, 0xFFFFFFFF, 0xFFF6FBF9, 0xFFF1F8F5, 0xFFE6F1ED),
+        outline = 0xFF6B857E,
+    )
+}
+
+internal val DarkColors: ColorScheme = with(Palette.Dark) {
+    darkColorScheme().withPalette(
+        this,
+        containers = listOf(0xFF0B1412, 0xFF14211F, 0xFF172522, 0xFF1A2825, 0xFF22322E),
+        outline = 0xFF7F9891,
+    )
+}
+
+/** @param containers surfaceContainerLowest부터 surfaceContainerHighest까지의 색 */
+private fun ColorScheme.withPalette(palette: Palette, containers: List<Long>, outline: Long): ColorScheme = copy(
+    primary = Color(palette.primary),
+    onPrimary = Color(palette.onPrimary),
+    primaryContainer = Color(palette.tonal),
+    onPrimaryContainer = Color(palette.onTonal),
+    inversePrimary = Color(palette.snackbarAction),
+    secondary = Color(palette.textMuted),
+    onSecondary = Color(palette.sheet),
+    secondaryContainer = Color(palette.tonal),
+    onSecondaryContainer = Color(palette.onTonal),
+    tertiary = Color(palette.attention),
+    onTertiary = Color(palette.attentionContainer),
+    tertiaryContainer = Color(palette.attentionContainer),
+    onTertiaryContainer = Color(palette.attention),
+    background = Color(palette.sheet),
+    onBackground = Color(palette.text),
+    surface = Color(palette.sheet),
+    onSurface = Color(palette.text),
+    surfaceVariant = Color(palette.page),
+    onSurfaceVariant = Color(palette.textMuted),
+    surfaceTint = Color(palette.primary),
+    inverseSurface = Color(palette.snackbar),
+    inverseOnSurface = Color(palette.onSnackbar),
+    error = Color(palette.error),
+    onError = Color(palette.onError),
+    errorContainer = Color(palette.errorContainer),
+    onErrorContainer = Color(palette.onErrorContainer),
+    outline = Color(outline),
+    outlineVariant = Color(palette.divider),
+    surfaceBright = Color(palette.sheet),
+    surfaceDim = Color(palette.page),
+    surfaceContainerLowest = Color(containers[0]),
+    surfaceContainerLow = Color(containers[1]),
+    surfaceContainer = Color(containers[2]),
+    surfaceContainerHigh = Color(containers[3]),
+    surfaceContainerHighest = Color(containers[4]),
+)

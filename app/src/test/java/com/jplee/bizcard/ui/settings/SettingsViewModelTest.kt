@@ -1,8 +1,11 @@
 package com.jplee.bizcard.ui.settings
 
+import com.jplee.bizcard.domain.model.CardSuggestion
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
+import com.jplee.bizcard.domain.model.SuggestedField
 import com.jplee.bizcard.ui.common.FolderChange
 import com.jplee.bizcard.ui.common.FolderFailure
 import com.jplee.bizcard.ui.common.RescanPreview
@@ -12,11 +15,13 @@ import com.jplee.bizcard.ui.testing.FakeFolderManager
 import com.jplee.bizcard.ui.testing.FakeSettingsRepository
 import com.jplee.bizcard.ui.testing.MainDispatcherRule
 import com.jplee.bizcard.ui.testing.importRecord
+import com.jplee.bizcard.ui.testing.sampleCard
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -63,6 +68,35 @@ class SettingsViewModelTest {
         vm.confirmRescan()
         assertNull(vm.rescanPreview.value)
         assertEquals(listOf(true), scanner.requests)
+    }
+
+    @Test
+    fun `저장된 명함 다시 확인은 할 일이나 결과가 있을 때만 보이고 사용자가 시작한다`() = runTest(main.dispatcher) {
+        val vm = viewModel()
+        backgroundScope.launch { vm.recheck.collect {} }
+        runCurrent()
+        assertFalse("새로 설치한 앱에는 보이지 않아요", vm.recheck.value.isVisible)
+
+        repo.recheckCount.value = 12
+        runCurrent()
+        assertEquals(RecheckInfo(remaining = 12), vm.recheck.value)
+        assertTrue(vm.recheck.value.isVisible)
+        assertEquals("스스로 시작하지 않아요", 0, scanner.recheckStarts)
+
+        vm.startRecheck()
+        scanner.recheckState.value = RecheckState.Running(3, 12)
+        runCurrent()
+        assertEquals(1, scanner.recheckStarts)
+        assertEquals(RecheckState.Running(3, 12), vm.recheck.value.state)
+        vm.stopRecheck()
+        assertEquals(1, scanner.recheckStops)
+
+        repo.recheckCount.value = 0
+        scanner.recheckState.value = RecheckState.Idle
+        repo.suggestions.value = listOf(CardSuggestion(sampleCard(1), mapOf(SuggestedField.NAME to "김가산")))
+        runCurrent()
+        assertEquals(RecheckInfo(suggestions = 1), vm.recheck.value)
+        assertTrue(vm.recheck.value.isVisible)
     }
 
     @Test

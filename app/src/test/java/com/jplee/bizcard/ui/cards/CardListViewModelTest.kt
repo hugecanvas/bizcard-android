@@ -1,6 +1,8 @@
 package com.jplee.bizcard.ui.cards
 
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportStatus
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.ScanSummary
 import com.jplee.bizcard.domain.model.SortOrder
@@ -16,6 +18,7 @@ import com.jplee.bizcard.ui.testing.FakeFolderManager
 import com.jplee.bizcard.ui.testing.FakeSettingsRepository
 import com.jplee.bizcard.ui.testing.MainDispatcherRule
 import com.jplee.bizcard.ui.testing.importRecord
+import com.jplee.bizcard.ui.testing.sampleCard
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -96,7 +99,7 @@ class CardListViewModelTest {
         runCurrent()
 
         assertEquals(setOf("b", "c"), vm.unrecognized.value.map { it.sourceUri }.toSet())
-        assertEquals("인식하지 못한 사진 2장 · 보기", UiTexts.unrecognizedNotice(vm.unrecognized.value.size))
+        assertEquals("인식하지 못한 사진 2장", UiTexts.unrecognizedLabel(vm.unrecognized.value.size))
         assertFalse(vm.showUnrecognized.value)
 
         vm.openUnrecognized()
@@ -113,7 +116,7 @@ class CardListViewModelTest {
         runCurrent()
 
         assertTrue(vm.unrecognized.value.isEmpty())
-        assertNull(UiTexts.unrecognizedNotice(vm.unrecognized.value.size))
+        assertTrue(vm.unrecognized.value.isEmpty())
         vm.openUnrecognized()
         assertFalse(vm.showUnrecognized.value)
     }
@@ -170,6 +173,65 @@ class CardListViewModelTest {
         assertTrue(vm.scrollToTopRequested.value)
         vm.onScrolledToTop()
         assertFalse(vm.scrollToTopRequested.value)
+    }
+
+    private fun TestScope.collectLists(vm: CardListViewModel) {
+        backgroundScope.launch { vm.result.collect {} }
+        backgroundScope.launch { vm.summary.collect {} }
+        runCurrent()
+    }
+
+    private val unsure = CardReview(setOf(ReviewField.COMPANY))
+
+    @Test
+    fun `전체 목록은 즐겨찾기를 따로 보여 주므로 섞어서 정렬하고 검색에서는 즐겨찾기가 먼저다`() = runTest(main.dispatcher) {
+        repo.cards.value = listOf(sampleCard(1), sampleCard(2, favorite = true), sampleCard(3))
+        val vm = viewModel()
+        collectLists(vm)
+        assertEquals(CardSummary(total = 3, favorites = listOf(sampleCard(2, favorite = true)), reviewCount = 0), vm.summary.value)
+        assertTrue(vm.result.value!!.isFullList)
+        assertEquals(listOf(1L, 2L, 3L), vm.result.value!!.cards.map { it.id })
+
+        vm.onQueryChange("김")
+        runCurrent()
+        assertFalse(vm.result.value!!.isFullList)
+        assertEquals(listOf(2L, 1L, 3L), vm.result.value!!.cards.map { it.id })
+    }
+
+    @Test
+    fun `확인이 필요한 명함만 보고 모두 확인하면 전체 목록으로 돌아간다`() = runTest(main.dispatcher) {
+        repo.cards.value = listOf(sampleCard(1).copy(review = unsure), sampleCard(2))
+        val vm = viewModel()
+        vm.onQueryChange("김")
+        collectLists(vm)
+        assertEquals(1, vm.summary.value!!.reviewCount)
+
+        vm.showReviewOnly()
+        runCurrent()
+        assertEquals("검색어를 지우고 보여준다", "", vm.query)
+        assertTrue(vm.result.value!!.reviewOnly)
+        assertEquals(listOf(1L), vm.result.value!!.cards.map { it.id })
+
+        repo.cards.value = listOf(sampleCard(1), sampleCard(2))
+        runCurrent()
+        assertTrue(vm.result.value!!.isFullList)
+        assertEquals(2, vm.result.value!!.cards.size)
+    }
+
+    @Test
+    fun `확인 필요 목록에서 검색하거나 전체 보기를 누르면 전체에서 찾는다`() = runTest(main.dispatcher) {
+        repo.cards.value = listOf(sampleCard(1).copy(review = unsure), sampleCard(2))
+        val vm = viewModel()
+        collectLists(vm)
+        vm.showReviewOnly()
+        vm.onQueryChange("김")
+        runCurrent()
+        assertEquals(2, vm.result.value!!.cards.size)
+
+        vm.showReviewOnly()
+        vm.showAll()
+        runCurrent()
+        assertTrue(vm.result.value!!.isFullList)
     }
 
     @Test

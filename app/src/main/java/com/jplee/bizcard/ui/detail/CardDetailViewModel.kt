@@ -9,6 +9,7 @@ import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.CardRepository
 import com.jplee.bizcard.domain.CardScanner
 import com.jplee.bizcard.domain.model.BusinessCard
+import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.ui.common.runCatchingNonCancellation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,15 @@ class CardDetailViewModel(
             // 다른 열(다시 인식 결과 등)을 덮어쓰지 않도록 즐겨찾기 열만 바꿔요.
             runCatchingNonCancellation { cardRepository.setFavorite(card.id, !card.favorite) }
                 .onFailure { _events.send(DetailEvent.Message("즐겨찾기를 바꾸지 못했어요")) }
+        }
+    }
+
+    /** "맞아요": 확인이 필요한 칸의 표시와 후보를 지워요. 값은 그대로예요. */
+    fun confirmReview() {
+        val card = (state.value as? DetailState.Loaded)?.card ?: return
+        viewModelScope.launch {
+            runCatchingNonCancellation { cardRepository.setReview(card.id, CardReview.NONE) }
+                .onFailure { _events.send(DetailEvent.Message("확인 표시를 지우지 못했어요")) }
         }
     }
 
