@@ -124,16 +124,20 @@ fun HeaderBar(
             IconButton(onClick = onBack) { Icon(navigationIcon, contentDescription = navigationLabel) }
             Spacer(Modifier.width(4.dp))
         }
-        Text(
-            text = title,
-            fontSize = if (onBack == null) 28.sp else 20.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .semantics { heading() },
-        )
+        if (title.isEmpty()) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            Text(
+                text = title,
+                fontSize = if (onBack == null) 28.sp else 20.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
+            )
+        }
         actions()
     }
 }

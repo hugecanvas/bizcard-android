@@ -1,5 +1,6 @@
 package com.jplee.bizcard.ui.cards
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -169,9 +170,13 @@ fun CardListScreen(
         }
     }
 
+    // "확인 필요" 목록에서 뒤로 가면 앱을 닫지 않고 전체 목록으로 돌아가요.
+    BackHandler(enabled = result?.reviewOnly == true) { vm.showAll() }
+
     val pickFolder = rememberFolderPicker(onPicked = vm::changeFolder)
     val banner = StatusBanners.from(scanState, folderStatus)
-    val favorites = summary?.favorites.orEmpty().takeIf { result?.isFullList == true }.orEmpty()
+    val overview = summary
+    val favorites = if (result?.isFullList == true) overview?.favorites.orEmpty() else emptyList()
 
     WalletScreen(
         snackbarHostState = snackbarHostState,
@@ -216,7 +221,7 @@ fun CardListScreen(
                             if (unrecognized.isNotEmpty()) {
                                 NoticeRow(Icons.Outlined.ImageSearch, UiTexts.unrecognizedLabel(unrecognized.size), vm::openUnrecognized)
                             }
-                            val review = UiTexts.reviewNotice(summary?.reviewCount ?: 0)
+                            val review = UiTexts.reviewNotice(overview?.reviewCount ?: 0)
                             if (review != null && current?.isFullList == true) {
                                 NoticeRow(
                                     icon = Icons.AutoMirrored.Outlined.FactCheck,
@@ -225,10 +230,10 @@ fun CardListScreen(
                                     color = LocalWalletColors.current.attention,
                                 )
                             }
-                            if (current != null && summary != null && (summary!!.total > 0 || !current.isFullList)) {
+                            if (current != null && overview != null && (overview.total > 0 || !current.isFullList)) {
                                 ListTitle(
                                     result = current,
-                                    total = summary!!.total,
+                                    total = overview.total,
                                     sortOrder = sortOrder,
                                     onSortChange = vm::setSortOrder,
                                     onShowAll = vm::showAll,

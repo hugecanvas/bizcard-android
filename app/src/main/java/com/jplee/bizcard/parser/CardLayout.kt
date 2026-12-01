@@ -37,7 +37,7 @@ internal class CardRow(
  * 2. 다른 줄과 직각으로 묶인 줄은 글자로 풀어요([explode]).
  * 3. 같은 높이에 있는 1~2글자 조각을 왼쪽 줄에 이어 붙여요([join]).
  *
- * 낱말 자리를 모르는 줄은 줄 상자를 글자 수로 나눠 쓰고, 줄 상자도 모르면 위에서 아래로 쌓인 것으로 봐요.
+ * 낱말 자리를 모르는 줄은 줄 상자를 글자 수로 나눠 쓰고, 줄 상자도 모르면 맨 아래에 쌓인 것으로 봐요.
  *
  * @param rows 읽는 순서의 행
  * @param textHeight 연락처·주소 줄의 글자 높이(없으면 모든 줄의 중간값). 글자 크기는 늘 이 값과 비교해요.
@@ -63,13 +63,20 @@ internal class CardLayout private constructor(
          * @param imageWidth 사진 크기. 모르면 0
          */
         fun of(lines: List<Pair<OcrLine, LineKind>>, imageWidth: Int = 0, imageHeight: Int = 0): CardLayout {
-            val located = lines.isNotEmpty() && lines.all { (line, _) -> line.width > 0 && line.height > 0 }
-            val rows = if (located) locatedRows(lines, imageWidth, imageHeight) else stackedRows(lines)
-            val joined = if (located) join(rows) else rows
+            val (boxed, unboxed) = lines.partition { (line, _) -> line.width > 0 && line.height > 0 }
+            // 자리를 모르는 줄이 조금 섞여도 나머지 줄의 자리는 써요. 절반이 넘으면 자리를 믿지 않아요.
+            val located = boxed.size > unboxed.size
+            val joined = if (located) {
+                val placed = join(locatedRows(boxed, imageWidth, imageHeight))
+                // 세로로 묶인 줄에 한글이 없으면 풀어낸 글자가 하나도 없을 수 있어요.
+                placed + stackedRows(unboxed, top = placed.maxOfOrNull { it.box.bottom } ?: 0)
+            } else {
+                stackedRows(lines)
+            }
             val body = joined.filter { it.kind != LineKind.TEXT }.map { it.height }
             val textHeight = (median(body) ?: median(joined.map { it.height }) ?: 1).coerceAtLeast(1)
             val bottom = joined.maxOfOrNull { it.box.bottom } ?: 1
-            val turned = located && mainQuarter(lines) % 2 != 0
+            val turned = located && mainQuarter(boxed) % 2 != 0
             val page = if (turned) imageWidth else imageHeight
             return CardLayout(
                 rows = joined,
@@ -81,13 +88,13 @@ internal class CardLayout private constructor(
 
         private fun median(values: List<Int>): Int? = if (values.isEmpty()) null else values.sorted()[values.size / 2]
 
-        /** 자리를 모르는 줄: 높이만 쓰고 위에서 아래로 쌓아요. */
-        private fun stackedRows(lines: List<Pair<OcrLine, LineKind>>): List<CardRow> {
-            var top = 0
+        /** 자리를 모르는 줄: 높이만 쓰고 [top]부터 아래로 쌓아요. */
+        private fun stackedRows(lines: List<Pair<OcrLine, LineKind>>, top: Int = 0): List<CardRow> {
+            var y = top
             return lines.map { (line, kind) ->
                 val height = if (line.height > 0) line.height else DEFAULT_HEIGHT
-                val box = OcrRect(0, top, height * line.text.length, top + height)
-                top += height * 3 / 2
+                val box = OcrRect(0, y, height * line.text.length, y + height)
+                y += height * 3 / 2
                 CardRow(line.text, evenTokens(line.text, box), box, kind, line.confidence)
             }
         }

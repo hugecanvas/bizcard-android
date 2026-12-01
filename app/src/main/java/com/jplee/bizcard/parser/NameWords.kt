@@ -35,6 +35,9 @@ internal object NameWords {
 
     private fun isWordChar(c: Char): Boolean = Dict.isHangul(c) || c in '0'..'9' || c in 'A'..'Z' || c in 'a'..'z'
 
+    /** 붙은 직함을 떼지 않은 낱말들 */
+    fun plain(row: CardRow): List<Word> = words(row, Split.NONE)
+
     /** 뒤에 붙은 직함을 뗀 낱말들 */
     fun of(row: CardRow): List<Word> = words(row, Split.TRAILING_TITLE)
 

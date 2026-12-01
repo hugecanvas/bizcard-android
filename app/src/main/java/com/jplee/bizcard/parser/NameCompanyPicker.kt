@@ -11,8 +11,8 @@ import kotlin.math.min
  * 정규식 작성 규칙은 KoreanCardParser.kt 머리말과 같아요(ICU·OpenJDK 공통 문법만, RegexPortabilityTest가 검사).
  */
 
-/** (주)를 OCR이 "|주|", "[주]", "I주I", "주)"처럼 읽은 꼴. 정상인 "(주)"와 "| 주식회사"는 아니에요. */
-private val brokenMarker = Regex("""[|\[ㅣIl1]\s*주\s*[|\]ㅣIl1)]|[|\[ㅣ]\s*주$|(?<![(（가-힣 ])주\s*\)""")
+/** (주)를 OCR이 "|주|", "[주]", "I주I", "주)"처럼 읽은 꼴. 정상인 "(주)"와 "| 주식회사", "1주 1회"는 아니에요. */
+private val brokenMarker = Regex("""[|\[ㅣ]\s*주\s*[|\]ㅣ)]|[Il1]주[Il1)]|[|\[ㅣ]\s*주$|(?<![(（가-힣 ])주\s*\)""")
 
 /** 법인 표시 가운데 다른 말(로고, 인증 마크, 슬로건)에도 흔한 영어 낱말 */
 private val weakMarker = Regex("""(?i)(?<![a-z])(?:group|company|holdings)(?![a-z])""")
@@ -34,9 +34,15 @@ private val logoLine = Regex(
         """international|the best partner|home ?page|e-?mail|mobile|tel|fax|hp|h\.p)$""",
 )
 
-/** 주소로 쓰지 않았지만 주소 모양인 줄(공장·지사 주소, 나뉜 주소의 일부) */
+private const val PROVINCES = "서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|경북|경남|전북|전남|제주|경상|전라|충청"
+
+/**
+ * 주소로 쓰지 않았지만 주소 모양인 줄(공장·지사 주소, 나뉜 주소의 일부).
+ * "대구공구"처럼 지역 이름으로 시작하는 회사와 헷갈리지 않게, 지역과 시군구 사이에 행정 단위나 띄어쓰기가 있어야 해요.
+ */
 private val addressLike = Regex(
-    """(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|경북|경남|전북|전남|제주|경상|전라|충청)\S*\s*\S*[시군구]|""" +
+    """(?:$PROVINCES)(?:특별시|광역시|특별자치시|특별자치도|북도|남도|도|시)\s*\S{1,4}[시군구]|""" +
+        """(?:$PROVINCES)\s+\S{1,4}[시군구](?=[\s,]|$)|""" +
         """[로길]\s*[0-9]+|[0-9]+번[길지]|[가-힣]{1,4}[읍면동리]\s+[0-9]""",
 )
 
@@ -102,7 +108,7 @@ internal class NameCompanyPicker(
         .map { name -> name.filter { it in 'a'..'z' } }
         .filter { it.length >= 2 }
         .distinct()
-    private val titleRows = rows.filter { row -> NameWords.of(row).any { it.isTitle } }
+    private val titleRows = rows.filter(::hasTitleWord)
 
     fun pick(): Picked {
         val hangul = hangulNames()
@@ -307,7 +313,8 @@ internal class NameCompanyPicker(
             // 한 줄에 사람 이름만 있으면 회사가 아니에요. 자간이 넓은 로고("가 상 누 리")를 이어 붙인 줄은 이름처럼 보여도 남겨요.
             if (row.joined == 0 && isNameShaped(compact) && nameShapeScore(compact) >= LIKELY_NAME) score -= 3.0
             if (serviceLine.containsMatchIn(text) && !hasSuffix) score -= 3.5
-            if (NameWords.of(row).any { it.isTitle }) score -= 3.0
+            // 직함이나 자격이 다른 말에 붙은 줄("시공기술사")도 깎되, 업종 끝말로 끝나는 회사("포장이사")는 낱말 전체가 직함일 때만 깎아요.
+            if (if (hasSuffix) hasTitleWord(row) else NameWords.of(row).any { it.isTitle }) score -= 3.0
             if (Dict.isDeptToken(bare)) score -= 2.5
         }
         // 낱말이 여럿인 줄은 회사 이름보다 하는 일을 적은 문구일 때가 많아요(한 글자씩 띄운 이름은 세지 않아요).
@@ -358,6 +365,9 @@ internal class NameCompanyPicker(
         val gap = (glyphs[end].left - glyphs[end - 1].right).toDouble() / max(1, row.tokens.first().box.height)
         return gap > if (logo.length <= 3) 0.28 else 0.5
     }
+
+    /** 직함만으로 된 낱말이 있는지. "포장이사"처럼 직함과 같은 글자로 끝나는 말은 직함이 아니에요. */
+    private fun hasTitleWord(row: CardRow): Boolean = NameWords.plain(row).any { it.isTitle }
 
     private fun hasMarker(text: String): Boolean = brokenMarker.containsMatchIn(text) ||
         Dict.COMPANY_MARKER.findAll(text).any { !weakMarker.matches(it.value) }
