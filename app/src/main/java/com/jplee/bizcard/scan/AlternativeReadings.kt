@@ -26,6 +26,12 @@ internal object AlternativeReadings {
     /** 후보·새 줄이 되려면 획이 단순한 한자를 뺀 한자가 이만큼 있어야 해요. */
     const val MIN_HANJA = 2
 
+    /**
+     * 한국어가 빠뜨린 자리의 한자 한 글자(넓게 띄운 이름 李 度 允의 度)는 이 신뢰도 이상이면 새 줄로 넣어요(v1.3.1).
+     * 파서가 같은 높이의 다른 한자 조각과 이어 읽어요. 이을 조각이 없으면 쓰지 않아요.
+     */
+    const val SINGLE_HANJA = 0.3f
+
     /** 한국어가 빠뜨린 자리의 중국어 줄 (비트맵 좌표) */
     data class AddedLine(val reading: OcrReading, val box: OcrBox)
 
@@ -79,7 +85,7 @@ internal object AlternativeReadings {
             }
             when {
                 partners.isEmpty() ->
-                    if (hasEnoughHanja(reading.text)) added += AddedLine(reading, box) else skipped++
+                    if (hasEnoughHanja(reading.text) || isSingleHanja(reading)) added += AddedLine(reading, box) else skipped++
                 partners.size == 1 || !line.hasGlyphGeometry -> {
                     val owner = partners.maxByOrNull { extents[it]!!.horizontalOverlap(box) }!!
                     pieces[owner] += Piece(reading, box, words)
@@ -127,6 +133,13 @@ internal object AlternativeReadings {
 
     /** 획이 단순한 한자를 뺀 한자가 [MIN_HANJA]자 이상인지 */
     fun hasEnoughHanja(text: String): Boolean = HanjaText.meaningfulCount(text) >= MIN_HANJA
+
+    /** 글자가 획이 단순하지 않은 한자 한 글자뿐이고 [SINGLE_HANJA] 이상으로 읽었는지 */
+    fun isSingleHanja(reading: OcrReading): Boolean {
+        val letters = reading.text.indices.filter { reading.text[it].isLetterOrDigit() }
+        if (letters.size != 1 || HanjaText.meaningfulCount(reading.text) != 1) return false
+        return (reading.confidences.getOrNull(letters[0]) ?: 0f) >= SINGLE_HANJA
+    }
 
     /** 같은 행의 한국어 줄 여러 개에 걸친 중국어 줄을 낱말 단위로 나눠요. 한 한국어 줄에 간 낱말은 한 조각이에요. */
     private fun distributeWords(line: OcrTextLine, partners: List<Int>, extents: List<OcrBox?>): List<Pair<Int, Piece>> {

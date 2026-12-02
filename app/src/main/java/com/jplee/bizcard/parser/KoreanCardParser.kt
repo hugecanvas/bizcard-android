@@ -101,12 +101,11 @@ class KoreanCardParser : CardParser {
         val kept = mutableListOf<Pair<OcrLine, LineKind>>()
         val hanjaLines = mutableListOf<OcrLine>()
         // 한자로 인쇄한 줄은 한국 한자음으로 읽어 다른 줄과 함께 이름·회사 후보로 비교해요(v1.3).
+        // 조각과 그 조각을 행으로 넣을 자리(kept 순번)를 모았다가, 같은 높이의 조각을 이어서 읽어요(v1.3.1).
         val hanjaTexts = mutableSetOf<String>()
+        val fragments = mutableListOf<Pair<OcrLine, Int>>()
         fun keepHanja(line: OcrLine) {
-            if (!HANJA_ROWS) return
-            val row = HanjaFields.hangulRow(line) ?: return
-            kept += line.copy(text = row.text, confidence = row.confidence, tokens = emptyList()) to LineKind.TEXT
-            hanjaTexts += row.text
+            if (HANJA_ROWS) fragments += line to kept.size
         }
         var address = ""
         var inAddress = false
@@ -172,10 +171,27 @@ class KoreanCardParser : CardParser {
                         kept += line to LineKind.CONTACT
                     } else {
                         val value = removeEmptyParens(text)
-                        if (value.isNotBlank()) kept += line.copy(text = value) to LineKind.TEXT
+                        // 한자와 한글이 섞인 줄(西面가상 누리(株))은 두 인식기의 읽기를 합친 줄로 이 줄을 대신해요(v1.3.1).
+                        // 합친 줄에는 한국어가 읽은 한글이 차례대로 모두 들어 있어요. 한글로 읽지 못하면 한국어 줄 그대로예요.
+                        val mixed = if (HANJA_ROWS) HanjaFields.mixedReading(line)?.let { m -> HanjaFields.hangulRow(m)?.let { m to it } } else null
+                        if (mixed != null) {
+                            val (merged, row) = mixed
+                            kept += merged.copy(text = row.text, confidence = row.confidence, tokens = emptyList()) to LineKind.TEXT
+                            hanjaTexts += row.text
+                        } else if (value.isNotBlank()) {
+                            kept += line.copy(text = value) to LineKind.TEXT
+                        }
                     }
                 }
             }
+        }
+        // 같은 높이에 나뉘어 읽힌 한자 조각(假想 … 物産, 代表李 度 允)을 이어 한국 한자음으로 읽고, 첫 조각의 자리에 넣어요.
+        val hanjaRows = HanjaFields.joinFragments(fragments.map { it.first }).mapNotNull { (members, line) ->
+            HanjaFields.hangulRow(line)?.let { row -> Triple(members.minOf { fragments[it].second }, line, row) }
+        }
+        for ((at, line, row) in hanjaRows.sortedByDescending { it.first }) {
+            kept.add(at, line.copy(text = row.text, confidence = row.confidence, tokens = emptyList()) to LineKind.TEXT)
+            hanjaTexts += row.text
         }
         // 한자 줄의 독음이 다른 한글 줄과 같은 말이면, 한글로 읽은 줄이 더 정확해서 한자 줄은 후보에서 빼요.
         if (hanjaTexts.isNotEmpty()) {

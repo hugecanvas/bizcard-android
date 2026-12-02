@@ -35,6 +35,26 @@ internal object HanjaFields {
     /** 한국어 인식기가 이보다 자신 없게 읽은 줄은, 다른 인식기가 한자로 읽었으면 한자 줄로 봐요(v1.3). */
     const val GARBLED_KOREAN = 0.6f
 
+    /** 섞인 줄에서 진짜 한자로 볼 다른 인식기 읽기의 최소 신뢰도(v1.3.1, 실측: 西 0.91, 面 0.52, 株 0.50) */
+    const val MIXED_HANJA = 0.45f
+
+    /** 한자 옆에 붙은 이 신뢰도 미만의 숫자·기호·영문은 로고·무늬를 잘못 읽은 것으로 보고 빼요(v1.3.1, 실측: 로고 → "0" 0.03). */
+    private const val JUNK = 0.2f
+
+    /** 같은 행으로 볼 세로 겹침(낮은 쪽 높이 대비)과 높이 비(v1.3.1) */
+    private const val ROW_OVERLAP = 0.6
+    private const val ROW_HEIGHT_RATIO = 1.5
+
+    /** 이어 읽을 조각 사이의 최대 간격(글자 높이 배수). 한 글자 조각(넓게 띄운 이름)은 [MAX_LETTER_GAP]까지 이어요. */
+    private const val MAX_GAP = 3.0
+    private const val MAX_LETTER_GAP = 8.0
+
+    /** 나란히 놓인 조각으로 볼 만큼만 겹쳐도 돼요(글자 높이 배수, 두 인식기의 상자가 조금 어긋나요). */
+    private const val SIDE_OVERLAP = 0.3
+
+    /** 줄표·괄호·네모를 잘못 읽었을 수 있는, 획이 단순한 한자(scan의 HanjaText.STROKE_LIKE와 같아요) */
+    private const val STROKE_LIKE = "一丨丶丿乀乁乙乚亅二三十口囗冂凵匚厂卜工人入八丁七亠冖"
+
     /** 한자 줄로 볼 때 한자가 차지해야 하는 비율(괄호 법인 표시는 빼고 셈) */
     private const val HANJA_SHARE = 0.6
 
@@ -60,8 +80,11 @@ internal object HanjaFields {
 
     class Fields(val name: String = "", val company: String = "", val department: String = "", val title: String = "")
 
-    /** 글자와 글자마다의 신뢰도(모르면 null) */
-    private class Word(val text: String, val confidence: List<Float?>)
+    /**
+     * 글자와 글자마다의 신뢰도(모르면 null).
+     * [breaks]는 띄어 쓴 조각을 이은 낱말에서 원래 띄어쓰기가 있던 자리예요(李 度 允 → 1, 2). 읽은 글에도 그 자리를 띄워요.
+     */
+    private class Word(val text: String, val confidence: List<Float?>, val breaks: List<Int> = emptyList())
 
     /**
      * 한국어 글자가 있지만 실제로는 한자만 인쇄된 줄인지: 첫 후보가 두 글자 이상의 한자뿐이고 모두 [MIN_CONFIDENCE] 이상이에요.
@@ -113,21 +136,213 @@ internal object HanjaFields {
     fun hangulRow(line: OcrLine, minConfidence: Float = MIN_ROW_CONFIDENCE): Row? {
         val out = mutableListOf<String>()
         val used = mutableListOf<Float>()
-        for (word in words(line)) {
+        var afterTitle = false
+        for (word in rowWords(line)) {
             val hanja = word.text.indices.filter { HanjaHangul.isHanja(word.text[it]) }
             if (hanja.isEmpty()) {
                 out += word.text
+                afterTitle = false
                 continue
             }
             val confidence = hanja.map { word.confidence[it] ?: 0f }
             val mean = confidence.average()
             val read = readWord(word.text)
-            if (mean < minConfidence && !(mean >= MIN_SHAPED_CONFIDENCE && isShaped(word.text, read))) continue
+            // 직함 바로 뒤의 이름(代表理事 金佳藍)은 자리가 근거라서, 회사 모양 낱말처럼 조금 낮은 신뢰도도 받아요(v1.3.1).
+            val shaped = isShaped(word.text, read) || afterTitle && nameReading(word.text) != null
+            afterTitle = word.text.all(HanjaHangul::isHanja) && titleReading(word.text) != null && mean >= minConfidence
+            if (mean < minConfidence && !(mean >= MIN_SHAPED_CONFIDENCE && shaped)) continue
             used += confidence
-            out += read
+            out += spaced(read, word)
         }
         if (used.size < 2) return null
         return Row(out.joinToString(" "), used.average().toFloat())
+    }
+
+    /**
+     * 이은 낱말을 읽은 글에 원래 띄어쓰기를 되살려요(이도윤 → 이 도 윤). 성씨 독음(金 → 김)은 이은 낱말로 정하고, 띄어 쓴 이름이라는
+     * 단서는 이름을 고를 때 쓰도록 남겨요. 글자 수가 달라지는 읽기(㈱ → (주))에는 되살리지 않아요.
+     */
+    private fun spaced(read: String, word: Word): String {
+        if (word.breaks.isEmpty() || read.length != word.text.length) return read
+        val out = StringBuilder(read.length + word.breaks.size)
+        for (i in read.indices) {
+            if (i in word.breaks) out.append(' ')
+            out.append(read[i])
+        }
+        return out.toString()
+    }
+
+    /**
+     * 줄을 읽을 낱말로 나눠요(v1.3.1).
+     * 1. 한자 옆의 자신 없는 숫자·기호·영문(로고를 읽은 "0")을 빼요.
+     * 2. 직함과 이름이 붙어 읽힌 낱말을 나눠요(代表李 → 代表, 李).
+     * 3. 띄어 쓴 한자 한 글자들을 이어요(李 度 允 → 李度允). 한 글자(성씨) 뒤에 직함이 아닌 짧은 한자 낱말이 오면 그것도
+     *    이어요(金 佳藍 → 金佳藍, 직함을 떼고 남은 성씨 포함).
+     */
+    private fun rowWords(line: OcrLine): List<Word> {
+        val split = words(line).map(::withoutJunk).filter { it.text.isNotEmpty() }.flatMap(::splitTitle)
+        val joined = mutableListOf<Word>()
+        var i = 0
+        while (i < split.size) {
+            var j = i
+            while (j < split.size && isSingleHanja(split[j])) j++
+            val next = split.getOrNull(i + 1)
+            when {
+                j - i >= 2 -> {
+                    val run = split.subList(i, j)
+                    joined += Word(run.joinToString("") { it.text }, run.flatMap { it.confidence }, (1 until run.size).toList())
+                    i = j
+                }
+                isSingleHanja(split[i]) && next != null && next.text.length in 1..3 && next.text.all(HanjaHangul::isHanja) &&
+                    titleReading(next.text) == null -> {
+                    joined += Word(split[i].text + next.text, split[i].confidence + next.confidence, listOf(1))
+                    i += 2
+                }
+                else -> {
+                    joined += split[i]
+                    i++
+                }
+            }
+        }
+        return joined
+    }
+
+    private fun isSingleHanja(word: Word): Boolean = word.text.length == 1 && HanjaHangul.isHanja(word.text[0])
+
+    private fun withoutJunk(word: Word): Word {
+        if (word.text.none(HanjaHangul::isHanja)) return word
+        val keep = word.text.indices.filter { i ->
+            HanjaHangul.isHanja(word.text[i]) || word.text[i] in "()㈱" || (word.confidence[i] ?: 1f) >= JUNK
+        }
+        if (keep.size == word.text.length) return word
+        return Word(keep.map { word.text[it] }.joinToString(""), keep.map { word.confidence[it] })
+    }
+
+    /** 직함으로 시작하는 한자 낱말을 직함과 나머지로 나눠요(代表李 → 代表, 李). 낱말 전체가 직함이면 그대로예요. */
+    private fun splitTitle(word: Word): List<Word> {
+        val text = word.text
+        if (text.length < 3 || !text.all(HanjaHangul::isHanja) || titleReading(text) != null) return listOf(word)
+        for (end in text.length - 1 downTo 2) {
+            if (titleReading(text.substring(0, end)) == null) continue
+            return listOf(
+                Word(text.substring(0, end), word.confidence.subList(0, end)),
+                Word(text.substring(end), word.confidence.subList(end, text.length)),
+            )
+        }
+        return listOf(word)
+    }
+
+    /**
+     * 한자와 한글이 섞인 줄(西面가상 누리(株))을 두 인식기의 읽기로 합쳐요(v1.3.1). 합칠 수 없으면 null이에요.
+     * 한국어 인식기는 한글만 읽고 한자는 빠뜨리며, 글자 상자가 빠뜨린 한자 자리까지 늘어나서 위치로는 짝지을 수 없어요.
+     * 다른 인식기는 글자를 빠짐없이 차례대로 읽지만 한글은 엉뚱한 글자로 읽어요. 그래서 다른 인식기 읽기에서 자신 있게 읽은
+     * 한자([MIXED_HANJA] 이상)와 그 법인 표시 괄호는 그대로 두고, 남은 자리에 한국어가 읽은 글자를 차례로 넣어요.
+     * 남은 자리 수와 한국어 글자 수(괄호 제외)가 꼭 같을 때만 합쳐요. 돌려주는 줄의 첫 후보가 합친 읽기이고, 한국어 글자의
+     * 신뢰도는 null이에요.
+     */
+    fun mixedReading(line: OcrLine): OcrLine? {
+        val chinese = line.alternatives.firstOrNull() ?: return null
+        val confidences = line.alternativeConfidences.firstOrNull()?.takeIf { it.size == chinese.length } ?: return null
+        val korean = line.text
+        if (korean.count(Dict::isHangul) < 2) return null
+        val keep = BooleanArray(chinese.length) { i ->
+            HanjaHangul.isHanja(chinese[i]) && chinese[i] !in STROKE_LIKE && (confidences[i] ?: 0f) >= MIXED_HANJA
+        }
+        if (keep.none { it }) return null
+        for (i in chinese.indices) {
+            if (!keep[i] || chinese[i] != '株') continue
+            if (chinese.getOrNull(i - 1) == '(') keep[i - 1] = true
+            if (chinese.getOrNull(i + 1) == ')') keep[i + 1] = true
+        }
+        val slots = chinese.indices.filter { !keep[it] && !chinese[it].isWhitespace() }
+        val letters = korean.indices.filter { !korean[it].isWhitespace() && korean[it] !in "()（）" }
+        if (slots.size != letters.size) return null
+        val text = StringBuilder()
+        val merged = mutableListOf<Float?>()
+        var next = 0
+        for (i in chinese.indices) {
+            if (keep[i]) {
+                text.append(chinese[i])
+                merged += confidences[i]
+            } else if (!chinese[i].isWhitespace()) {
+                val k = letters[next++]
+                // 한국어에서 앞에 띄어쓰기가 있던 글자는 띄어 써요.
+                if (k > 0 && korean[k - 1].isWhitespace() && text.isNotEmpty() && text.last() != ' ') {
+                    text.append(' ')
+                    merged += null
+                }
+                text.append(korean[k])
+                merged += null
+            }
+        }
+        return line.copy(alternatives = listOf(text.toString()), alternativeConfidences = listOf(merged))
+    }
+
+    /**
+     * 같은 높이에 나란히 있는 한자 조각을 왼쪽부터 이어요(v1.3.1). 넓게 띄운 이름(代表李 度 允)이나 가운데 작은 글자가 낀
+     * 회사(假想 가운데 작은 글자 物産)는 인식기가 여러 조각으로 읽어요. 세로로 [ROW_OVERLAP] 이상 겹치고 높이가 비슷하며, 사이 간격이
+     * 글자 높이의 [MAX_GAP]배(한 글자 조각은 [MAX_LETTER_GAP]배) 이내인 조각만 잇고, 이은 조각 사이는 한 칸 띄워요.
+     * @return 이은 조각들의 순번(왼쪽부터)과 이은 줄. 위치를 모르는 조각은 혼자예요.
+     */
+    fun joinFragments(lines: List<OcrLine>): List<Pair<List<Int>, OcrLine>> {
+        val groups = mutableListOf<MutableList<Int>>()
+        for (i in lines.indices.sortedBy { lines[it].left }) {
+            val line = lines[i]
+            val group = if (line.height <= 0) null else groups.firstOrNull { group -> canJoin(lines[group.last()], line) }
+            if (group != null) group += i else groups += mutableListOf(i)
+        }
+        return groups.map { group -> group.toList() to joined(group.map(lines::get)) }
+    }
+
+    /**
+     * 두 조각을 이을지. 나란히 놓여야 하고(겹치거나 위아래로 놓인 조각은 잇지 않아요), 직함 조각은 잇지 않아요.
+     * 두 글자 이상인 조각끼리는 회사 이름이 업종 끝말과 나뉜 경우(假想 … 物産)만 이어요. 회사와 이름·직함이 한 줄에
+     * 나란히 있어도 따로 두려고요.
+     */
+    private fun canJoin(left: OcrLine, right: OcrLine): Boolean {
+        if (left.height <= 0 || right.height <= 0) return false
+        val low = minOf(left.height, right.height)
+        if (right.left < left.right - SIDE_OVERLAP * low) return false
+        val overlap = minOf(left.bottom, right.bottom) - maxOf(left.top, right.top)
+        if (overlap < ROW_OVERLAP * low || maxOf(left.height, right.height) > ROW_HEIGHT_RATIO * low) return false
+        val leftText = left.alternatives.firstOrNull().orEmpty()
+        val rightText = right.alternatives.firstOrNull().orEmpty()
+        if (isTitleText(leftText) || isTitleText(rightText)) return false
+        val gap = right.left - left.right
+        if (isSingleLetter(leftText) || isSingleLetter(rightText)) return gap <= MAX_LETTER_GAP * low
+        return gap <= MAX_GAP * low && endsWithBusinessWord(rightText) && !endsWithBusinessWord(leftText)
+    }
+
+    private fun isSingleLetter(text: String): Boolean = text.count { it.isLetterOrDigit() } == 1
+
+    private fun isTitleText(text: String): Boolean {
+        val hanja = text.filter(HanjaHangul::isHanja)
+        return hanja.isNotEmpty() && hanja.length == text.count { it.isLetterOrDigit() } && titleReading(hanja) != null
+    }
+
+    /** 한자 독음이 업종 끝말(공업사, 상사 …)로 끝나는지. 끝말 하나뿐인 조각(物産)도 돼요. */
+    private fun endsWithBusinessWord(text: String): Boolean {
+        val read = HanjaHangul.toHangul(text.filter(HanjaHangul::isHanja))
+        return read.isNotEmpty() && Dict.BUSINESS_SUFFIXES.any(read::endsWith)
+    }
+
+    private fun joined(parts: List<OcrLine>): OcrLine {
+        if (parts.size == 1) return parts[0]
+        val text = StringBuilder()
+        val confidences = mutableListOf<Float?>()
+        for ((n, part) in parts.withIndex()) {
+            val alternative = part.alternatives.firstOrNull().orEmpty()
+            if (n > 0) {
+                text.append(' ')
+                confidences += null
+            }
+            text.append(alternative)
+            confidences += part.alternativeConfidences.firstOrNull()?.takeIf { it.size == alternative.length } ?: List(alternative.length) { null }
+        }
+        return OcrLine(
+            text = "", left = parts.minOf { it.left }, top = parts.minOf { it.top }, right = parts.maxOf { it.right },
+            bottom = parts.maxOf { it.bottom }, alternatives = listOf(text.toString()), alternativeConfidences = listOf(confidences),
+        )
     }
 
     /** 회사로 읽히는 낱말인지: 법인 표시가 있거나 업종 끝말로 끝나요. */

@@ -28,6 +28,25 @@ class AlternativeReadingsTest {
     )
 
     @Test
+    fun `한국어가 빠뜨린 자리의 한자 한 글자도 자신 있게 읽었으면 새 줄로 넣어요`() {
+        // 넓게 띄운 한자 이름(李 度 允)은 글자마다 따로 읽혀요(v1.3.1). 파서가 같은 높이의 조각과 이어 읽어요.
+        val korean = listOf(plain("M. 010-0000-1234", 100, 420, top = 300, bottom = 340))
+        val chinese = listOf(
+            line(word("度", 100, 140, confidence = 0.56f)),
+            line(word("允", 500, 540, confidence = 0.2f)), // 너무 자신 없는 글자
+            line(word("口", 700, 740, confidence = 0.9f)), // 네모 무늬일 수 있는 획이 단순한 한자
+        )
+
+        val result = AlternativeReadings.attach(korean, chinese)
+
+        assertEquals(listOf("度"), result.added.map { it.reading.text })
+        assertEquals(2, result.stats.skippedReadings)
+        assertTrue(AlternativeReadings.isSingleHanja(OcrReading("度", listOf(0.3f))))
+        assertEquals(false, AlternativeReadings.isSingleHanja(OcrReading("度", emptyList())))
+        assertEquals(false, AlternativeReadings.isSingleHanja(OcrReading("度 2", listOf(0.9f, null, 0.9f))))
+    }
+
+    @Test
     fun `같은 행에서 겹치는 중국어 줄의 읽기를 그 한국어 줄 후보로 붙여요`() {
         val korean = listOf(
             plain("김가상", 100, 220, top = 20, bottom = 60),

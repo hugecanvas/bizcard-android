@@ -37,6 +37,23 @@ class HanjaFieldsTest {
 
     private fun read(vararg lines: OcrLine) = HanjaFields.read(lines.toList()).let { listOf(it.name, it.company, it.department, it.title) }
 
+    /** 위치를 정한 한자 조각(v1.3.1). 신뢰도는 글자마다 [confidence]예요. */
+    private fun at(
+        hanja: String,
+        left: Int,
+        right: Int,
+        top: Int = 100,
+        height: Int = 80,
+        confidence: Float = 0.6f,
+        text: String = "",
+        korean: Float? = null,
+    ): OcrLine = OcrLine(
+        text, left, top, right, top + height,
+        alternatives = listOf(hanja),
+        alternativeConfidences = listOf(hanja.map { if (it == ' ') null else confidence }),
+        confidence = korean,
+    )
+
     @Test fun readsNamesWithKoreanSurnameReadings() {
         for ((hanja, name) in listOf(
             "金佳藍" to "김가람", // 성씨 金은 김(금 아님)
@@ -189,6 +206,80 @@ class HanjaFieldsTest {
         assertTrue(HanjaFields.isHanjaLine(line("假想商事", confidence = 0.6f, text = "표표표표", korean = 0.7f)))
         // 한자가 대부분이 아니면 한자 줄이 아니에요.
         assertFalse(HanjaFields.isHanjaLine(line("假想 TRADING CO", confidence = 0.8f, text = "TRADING CO", korean = 0.4f)))
+    }
+
+    @Test fun mixedLinesKeepHangulAndAddConfidentHanja() {
+        // 한국어 인식기는 한글만 읽고(가상 누리(), 다른 인식기는 한자만 제대로 읽어요(西面 … (株)). 실측 꼴을 본뜬 가상 회사예요.
+        val mixed = OcrLine(
+            "가상 누리(", 0, 0, 400, 60,
+            alternatives = listOf("西面加相阝里(株)"),
+            alternativeConfidences = listOf(listOf(0.91f, 0.52f, 0.12f, 0.23f, 0.10f, 0.18f, 0.20f, 0.50f, 0.34f)),
+        )
+        val merged = HanjaFields.mixedReading(mixed)
+        assertEquals("西面가상 누리(株)", merged?.alternatives?.single())
+        assertEquals("서면가상 누리(주)", HanjaFields.hangulRow(merged!!)?.text)
+        // 남은 자리 수가 한국어 글자 수와 다르면(한글 하나를 자신 있게 한자로 잘못 읽음) 합치지 않아요.
+        val misread = listOf(0.91f, 0.52f, 0.62f, 0.23f, 0.10f, 0.18f, 0.20f, 0.50f, 0.34f)
+        assertNull(HanjaFields.mixedReading(mixed.copy(alternativeConfidences = listOf(misread))))
+        // 자신 있게 읽은 한자가 없으면 한글 줄 그대로예요.
+        assertNull(HanjaFields.mixedReading(mixed.copy(alternativeConfidences = listOf(List(9) { 0.2f }))))
+        // 회사 후보로 비교해요(가상 명함).
+        val card = listOf(mixed.copy(top = 0, bottom = 90), OcrLine("김가람 과장", 0, 150, 300, 200), OcrLine("M. 010-0000-0001", 0, 300, 300, 330))
+        assertEquals("서면가상누리(주)", parser.parse(OcrResult("", card)).company)
+    }
+
+    @Test fun piecesOnOneRowAreReadTogether() {
+        // 넓게 띄운 이름: 직함과 성씨가 한 조각, 나머지 글자는 한 글자씩 읽혀요. 원래 띄어쓰기는 남겨요.
+        val name = listOf(at("代表李", 0, 300), at("度", 700, 780), at("允", 1180, 1260, confidence = 0.38f))
+        val joined = HanjaFields.joinFragments(name)
+        assertEquals(listOf(listOf(0, 1, 2)), joined.map { it.first })
+        assertEquals("대표 이 도 윤", HanjaFields.hangulRow(joined.single().second)?.text)
+        // 가운데 작은 글자가 낀 회사: 업종 끝말 조각과 이어요. 로고를 읽은 자신 없는 숫자는 빼요.
+        val company = listOf(at("0假想", 0, 400).copy(alternativeConfidences = listOf(listOf(0.03f, 0.8f, 0.78f))), at("物産", 600, 900))
+        val firm = HanjaFields.joinFragments(company)
+        assertEquals(1, firm.size)
+        assertEquals("가상 물산", HanjaFields.hangulRow(firm.single().second)?.text)
+        // 회사와 직함, 서로 다른 줄, 멀리 떨어진 두 글자 이상 조각, 겹친 조각은 잇지 않아요.
+        assertEquals(2, HanjaFields.joinFragments(listOf(at("假想商事", 0, 400), at("代表理事", 500, 800))).size)
+        assertEquals(2, HanjaFields.joinFragments(listOf(at("假想", 0, 200), at("物産", 220, 420, top = 300))).size)
+        assertEquals(2, HanjaFields.joinFragments(listOf(at("假想", 0, 200), at("物産", 1000, 1200))).size)
+        assertEquals(2, HanjaFields.joinFragments(listOf(at("假想", 0, 200), at("物産", 0, 200))).size)
+        // 직함 뒤에 붙어 읽힌 성씨는 뒤의 이름과 이어요(직함 뒤라서 신뢰도가 조금 낮아도 받아요).
+        val title = at("代表理事金 佳藍", 0, 800).copy(
+            alternativeConfidences = listOf(listOf(0.8f, 0.7f, 0.7f, 0.8f, 0.12f, null, 0.46f, 0.46f)),
+        )
+        assertEquals("대표이사 김 가람", HanjaFields.hangulRow(title)?.text)
+    }
+
+    @Test fun readsSpacedHanjaNamesAndSplitCompanies() {
+        // 실측 꼴을 본뜬 가상 명함: 가운데 작은 한글이 낀 한자 회사, 거래처 줄, 넓게 띄운 한자 이름
+        val lines = listOf(
+            at("0假想", 100, 700, top = 100, height = 140).copy(alternativeConfidences = listOf(listOf(0.03f, 0.8f, 0.78f))),
+            OcrLine("계량기", 760, 100, 900, 160, confidence = 0.8f),
+            OcrLine("저울", 760, 170, 900, 230, confidence = 0.7f),
+            at("物産", 960, 1400, top = 105, height = 140, confidence = 0.5f),
+            OcrLine("가온(주) 전자저울 부산점", 300, 300, 1200, 360, confidence = 0.8f),
+            at("代表李", 150, 600, top = 420, height = 90, text = "f표", korean = 0.2f),
+            at("度", 900, 980, top = 420, height = 90, confidence = 0.56f),
+            at("允", 1300, 1380, top = 420, height = 90, confidence = 0.38f),
+            OcrLine("대표전화 : 051-000-0000", 400, 600, 1300, 650, confidence = 0.8f),
+            OcrLine("서울특별시 중구 세종대로 110", 300, 680, 1300, 730, confidence = 0.8f),
+        )
+        val analysis = parser.analyze(OcrResult("", lines, 1500, 900))
+        assertEquals("이도윤", analysis.fields.name)
+        assertEquals("대표", analysis.fields.jobTitle)
+        assertEquals("가상물산", analysis.fields.company)
+        assertEquals(setOf(ReviewField.NAME, ReviewField.COMPANY), analysis.review.fields)
+    }
+
+    @Test fun companyNamesWithBranchWordsAreStillCompanies() {
+        // 거래처 줄은 법인 표시 뒤에 지역 이름 + 점이 올 때만이에요. 회사 이름 자체에 "총판", "부산점"이 있어도 회사예요.
+        for (company in listOf("가상총판", "가상마트 부산점")) {
+            val lines = listOf(
+                OcrLine(company, 0, 0, 400, 80), OcrLine("김가람 과장", 0, 120, 300, 170), OcrLine("M. 010-0000-0001", 0, 300, 300, 330),
+            )
+            assertEquals(company, compactHangulSpaces(parser.parse(OcrResult("", lines)).company).let { if (" " in company) company else it })
+        }
     }
 
     @Test fun hangulLinesWinOverTheSameWordsInHanja() {
