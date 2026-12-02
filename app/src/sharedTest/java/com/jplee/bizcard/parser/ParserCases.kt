@@ -748,7 +748,8 @@ object ParserCases {
     fun wantsAlternativeMismatches(parser: CardParser): List<String> = probeCards.mapNotNull { case ->
         val result = case.toOcrResult()
         val wanted = parser.wantsAlternativeReadings(result, parser.parse(result))
-        val expected = probeId(case) in PROBE_HANJA_IDS
+        // 한자 주소 명함은 늘, 한글 명함은 이름·회사를 확실하게 읽지 못했을 때만(v1.3) 한 번 더 읽어요.
+        val expected = probeId(case) in PROBE_HANJA_IDS || parser.analyze(result).rereadFields.isNotEmpty()
         if (wanted == expected) null else "${case.name}: 기대 $expected, 실제 $wanted"
     }
 

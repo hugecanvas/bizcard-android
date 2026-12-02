@@ -6,6 +6,7 @@ import com.jplee.bizcard.domain.model.CardAnalysis
 import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.parser.ParserDictionaries as Dict
 
 /*
@@ -80,11 +81,18 @@ class KoreanCardParser : CardParser {
 
     override fun analyze(result: OcrResult): CardAnalysis {
         val reading = read(result)
-        return NameReview.review(reading.fields, reading.picked)
+        return NameReview.review(reading.fields, reading.picked, reading.fromHanja)
     }
 
-    /** 이름·회사의 다른 후보까지 담은 결과 */
-    internal class Reading(val fields: ParsedCardFields, val picked: NameCompanyPicker.Picked)
+    /**
+     * 이름·회사의 다른 후보까지 담은 결과
+     * @param fromHanja 한자로 인쇄한 줄에서 읽은 칸(v1.3)
+     */
+    internal class Reading(
+        val fields: ParsedCardFields,
+        val picked: NameCompanyPicker.Picked,
+        val fromHanja: Set<ReviewField> = emptySet(),
+    )
 
     internal fun read(result: OcrResult): Reading {
         val lines = readLines(result)
@@ -92,6 +100,14 @@ class KoreanCardParser : CardParser {
         // 이름·회사를 고를 때는 연락처·주소 줄도 글자 크기와 자리의 기준으로 써요.
         val kept = mutableListOf<Pair<OcrLine, LineKind>>()
         val hanjaLines = mutableListOf<OcrLine>()
+        // 한자로 인쇄한 줄은 한국 한자음으로 읽어 다른 줄과 함께 이름·회사 후보로 비교해요(v1.3).
+        val hanjaTexts = mutableSetOf<String>()
+        fun keepHanja(line: OcrLine) {
+            if (!HANJA_ROWS) return
+            val row = HanjaFields.hangulRow(line) ?: return
+            kept += line.copy(text = row.text, confidence = row.confidence, tokens = emptyList()) to LineKind.TEXT
+            hanjaTexts += row.text
+        }
         var address = ""
         var inAddress = false
         for (line in lines) {
@@ -104,6 +120,7 @@ class KoreanCardParser : CardParser {
                     inAddress = true
                 } else {
                     hanjaLines += line
+                    keepHanja(line)
                 }
                 continue
             }
@@ -143,9 +160,10 @@ class KoreanCardParser : CardParser {
                     kept += line to LineKind.ADDRESS
                 }
                 // 한자뿐인 줄이나 읽지 못한 한자 주소 줄의 한국어 글자는 엉뚱한 글자라서 이름·회사로 쓰지 않아요.
-                HanjaFields.isHanjaOnly(line) && !ContactReader().read(text) -> {
+                (if (HANJA_ROWS) HanjaFields.isHanjaLine(line) else HanjaFields.isHanjaOnly(line)) && !ContactReader().read(text) -> {
                     inAddress = false
                     hanjaLines += line
+                    keepHanja(line)
                 }
                 HanjaFields.isUnreadAddress(line) && !ContactReader().read(text) -> inAddress = false
                 else -> {
@@ -159,12 +177,19 @@ class KoreanCardParser : CardParser {
                 }
             }
         }
+        // 한자 줄의 독음이 다른 한글 줄과 같은 말이면, 한글로 읽은 줄이 더 정확해서 한자 줄은 후보에서 빼요.
+        if (hanjaTexts.isNotEmpty()) {
+            val hangulRows = kept.filter { (line, kind) -> kind == LineKind.TEXT && line.text !in hanjaTexts }.map { it.first.text }
+            kept.removeAll { (line, kind) ->
+                kind == LineKind.TEXT && line.text in hanjaTexts && hangulRows.any { HanjaFields.echoes(line.text, it) }
+            }
+        }
         val english = markEnglishAddress(kept)
         if (address.isEmpty()) address = english
 
         val c = contacts.finish()
         val layout = CardLayout.of(kept, result.imageWidth, result.imageHeight)
-        val picked = NameCompanyPicker(layout, c.emails, c.sites).pick()
+        val picked = NameCompanyPicker(layout, c.emails, c.sites, hanjaTexts).pick()
         val (department, title) = departmentAndTitle(layout.rows, picked)
         // 한국어 결과로 채우지 못한 칸만 한자 줄에서 채워요.
         val hanja = HanjaFields.read(hanjaLines)
@@ -175,7 +200,11 @@ class KoreanCardParser : CardParser {
             phone = c.phone, fax = c.fax,
             email = c.email, website = c.website, address = address,
         )
-        return Reading(fields, picked)
+        val fromHanja = buildSet {
+            if (picked.name != null && picked.name.row.text in hanjaTexts) add(ReviewField.NAME)
+            if (picked.company != null && picked.company.row.text in hanjaTexts) add(ReviewField.COMPANY)
+        }
+        return Reading(fields, picked, fromHanja)
     }
 
     /** 로마자로 적은 한국 주소 줄을 주소로 표시하고 그 주소를 돌려줘요. 없으면 빈 값 */
@@ -241,6 +270,8 @@ class KoreanCardParser : CardParser {
      */
     override fun wantsAlternativeReadings(result: OcrResult, parsed: ParsedCardFields): Boolean {
         if (result.lines.any { line -> line.alternatives.any(String::isNotBlank) }) return false
+        // v1.3: 이름이나 회사를 확실히 읽지 못했으면, 한자로 인쇄한 줄을 한국어 인식기가 빠뜨렸을 수 있어요.
+        if (HANJA_WHEN_UNSURE && analyze(result).rereadFields.isNotEmpty()) return true
         val hasContact = listOf(parsed.mobile, parsed.phone, parsed.fax, parsed.email).any(String::isNotBlank)
         if (parsed.address.isNotBlank()) return parsed.name.isBlank() && hasContact
         if (readLines(result).any { AddressReading.isHintLine(it.text) }) return true
@@ -283,6 +314,12 @@ class KoreanCardParser : CardParser {
 
         /** 주소 줄이 아예 없는(한국어가 빠뜨린) 명함도 다른 인식기 후보를 요청할지. false면 주소 단서가 있는 줄이 있을 때만 요청해요. */
         const val REQUEST_WHEN_ADDRESS_LINE_MISSING = true
+
+        /** 이름이나 회사가 확실하지 않으면 다른 인식기 후보를 요청할지(v1.3). */
+        const val HANJA_WHEN_UNSURE = true
+
+        /** 한자 줄을 한글로 읽어 이름·회사 후보로 비교할지(v1.3). false면 1.2처럼 빈칸만 채워요. */
+        const val HANJA_ROWS = true
 
         /**
          * 줄 목록: 글자가 있는 줄과, 글자는 없지만 다른 인식기 후보가 있는 줄(한국어가 빠뜨린 줄)을 읽는 순서 그대로.

@@ -19,6 +19,31 @@ internal object HanjaFields {
     /** 목록으로 확인할 수 없는 글자의 최소 신뢰도 */
     const val MIN_CONFIDENCE = 0.5f
 
+    /**
+     * 한자 줄을 한글로 읽어 다른 줄과 함께 이름·회사 후보로 비교할 때, 낱말마다 한자 글자의 평균 신뢰도가 넘어야 하는 값(v1.3).
+     * 붓글씨 글꼴은 맞게 읽은 글자도 신뢰도가 낮아서 글자마다 보지 않고 평균을 봐요. 실제 명함 216장에서 진짜 한자 이름·회사
+     * 묶음은 9개 중 7개가 이 값 이상이었고, 한글을 한자로 잘못 읽은 묶음은 760개 중 11개였어요.
+     */
+    const val MIN_ROW_CONFIDENCE = 0.4f
+
+    /**
+     * 회사로 읽히는 낱말(업종 끝말·법인 표시)은 평균 신뢰도가 이만큼만 넘어도 써요(v1.3). 이름은 확인할 목록이 없어서
+     * [MIN_ROW_CONFIDENCE]를 넘어야 해요(낮은 신뢰도로 읽은 이름은 빈칸보다 틀린 값이 되기 쉬워요).
+     */
+    const val MIN_SHAPED_CONFIDENCE = 0.25f
+
+    /** 한국어 인식기가 이보다 자신 없게 읽은 줄은, 다른 인식기가 한자로 읽었으면 한자 줄로 봐요(v1.3). */
+    const val GARBLED_KOREAN = 0.6f
+
+    /** 한자 줄로 볼 때 한자가 차지해야 하는 비율(괄호 법인 표시는 빼고 셈) */
+    private const val HANJA_SHARE = 0.6
+
+    /** 한국어 인식기가 이보다 많이 한글로 읽은 줄은 한자 줄로 보지 않아요. */
+    private const val MAX_HANGUL_SHARE = 0.3
+
+    /** 같은 말인지 비교할 때 빼는 법인 표시 */
+    private val markerWords = Regex("""주식회사|유한회사|[(（]\s*[주유]\s*[)）]|㈜|㈱""")
+
     /** 한자 성씨(자주 쓰는 순). 뒷부분은 중국 글꼴에서 코드가 다른 같은 글자예요. */
     private const val SURNAMES =
         "金李朴崔鄭姜趙尹張林韓吳徐申權黃安宋柳全洪高文梁孫裵白曺許南沈劉盧河田丁郭成車兪具禹朱羅任辛閔陳池嚴元蔡千方楊孔玄康咸" +
@@ -56,6 +81,90 @@ internal object HanjaFields {
     fun isUnreadAddress(line: OcrLine): Boolean = line.text.any { it in '0'..'9' } && line.alternatives.any { text ->
         text.any { it in '0'..'9' } && text.count(HanjaHangul::isHanja) >= 4 &&
             text.filter { it in HanjaHangul.ADMIN_UNITS }.toSet().size >= 2
+    }
+
+    /**
+     * 한자로 인쇄한 줄인지(v1.3): [isHanjaOnly]이거나, 한국어 인식기가 한글을 거의 읽지 못한(한글 [MAX_HANGUL_SHARE] 이하,
+     * 신뢰도 [GARBLED_KOREAN] 미만) 줄인데 첫 후보의 글자 대부분([HANJA_SHARE])이 한자예요.
+     * 한글을 읽어 낸 줄은 그대로 둬요. 한국어 인식기는 한글을 더 정확하게 읽어요.
+     */
+    fun isHanjaLine(line: OcrLine): Boolean {
+        if (isHanjaOnly(line)) return true
+        val korean = line.text.count { !it.isWhitespace() }
+        if (korean > 0 && ((line.confidence ?: 1f) >= GARBLED_KOREAN || line.text.count(Dict::isHangul) > korean * MAX_HANGUL_SHARE)) {
+            return false
+        }
+        val words = words(line)
+        // 법인 표시의 괄호((株), ㈱)는 세지 않고, 그 밖의 글자도 한자가 대부분이면 함께 있어도 돼요.
+        val letters = words.sumOf { w -> w.text.count { it !in "()㈱" } }
+        val confidence = words.flatMap { w -> w.text.indices.filter { HanjaHangul.isHanja(w.text[it]) }.map { w.confidence[it] ?: 0f } }
+        return confidence.size >= 2 && confidence.size >= letters * HANJA_SHARE && confidence.average() >= MIN_SHAPED_CONFIDENCE
+    }
+
+    /** 한국 한자음으로 읽은 줄과, 읽는 데 쓴 한자 글자의 평균 신뢰도 */
+    class Row(val text: String, val confidence: Float)
+
+    /**
+     * 한자로 인쇄한 줄을 한국 한자음으로 읽어요(v1.3). 이름·회사를 고를 때 다른 줄과 같은 기준으로 비교해요.
+     * 낱말마다 직함 사전에 있으면 직함으로(代表理事 → 대표이사), 법인 표시는 주식회사·(주)로, 회사·부서 끝말로 끝나면 독음으로,
+     * 성씨와 이름 글자면 이름으로(金佳藍 → 김가람), 그 밖의 한자는 독음으로 읽어요. 숫자·영문은 그대로 둬요.
+     * 한자 글자의 평균 신뢰도가 [minConfidence]보다 낮은 낱말은 빼요. 쓸 수 있는 한자가 두 글자도 안 되면 null이에요.
+     */
+    fun hangulRow(line: OcrLine, minConfidence: Float = MIN_ROW_CONFIDENCE): Row? {
+        val out = mutableListOf<String>()
+        val used = mutableListOf<Float>()
+        for (word in words(line)) {
+            val hanja = word.text.indices.filter { HanjaHangul.isHanja(word.text[it]) }
+            if (hanja.isEmpty()) {
+                out += word.text
+                continue
+            }
+            val confidence = hanja.map { word.confidence[it] ?: 0f }
+            val mean = confidence.average()
+            val read = readWord(word.text)
+            if (mean < minConfidence && !(mean >= MIN_SHAPED_CONFIDENCE && isShaped(word.text, read))) continue
+            used += confidence
+            out += read
+        }
+        if (used.size < 2) return null
+        return Row(out.joinToString(" "), used.average().toFloat())
+    }
+
+    /** 회사로 읽히는 낱말인지: 법인 표시가 있거나 업종 끝말로 끝나요. */
+    private fun isShaped(hanja: String, read: String): Boolean =
+        COMPANY_MARKERS.any { hanja.startsWith(it) || hanja.endsWith(it) } ||
+            Dict.BUSINESS_SUFFIXES.any { read.endsWith(it) && read.length > it.length }
+
+    /**
+     * 한자 줄을 읽은 글([reading])이 한글로 읽은 줄([hangul])과 같은 말인지(v1.3). 법인 표시를 뺀 한글로 비교해요.
+     * 같은 이름·회사를 한글과 한자로 함께 적은 명함에서는 붓글씨 한자를 잘못 읽기 쉬워서, 한글 줄을 믿어요.
+     * - 세 글자 이상: 길이가 같거나 세 글자까지 긴 한글 줄과 같은 자리에 절반 이상 같은 글자가 있어요.
+     * - 두 글자: 두 글자인 한글 줄과 한 글자 이상 같아요(직함·부서 낱말은 빼요).
+     */
+    fun echoes(reading: String, hangul: String): Boolean {
+        val r = reading.replace(markerWords, "").filter(Dict::isHangul)
+        val h = hangul.replace(markerWords, "").filter(Dict::isHangul)
+        if (r.length < 2 || h.length < r.length || h.length > r.length + if (r.length == 2) 0 else 3) return false
+        if (r.length == 2 && (Dict.isTitleToken(h) || Dict.isDeptToken(h))) return false
+        val best = (0..h.length - r.length).maxOf { shift -> r.indices.count { r[it] == h[shift + it] } }
+        return best * 2 >= r.length
+    }
+
+    /** 낱말 하나를 읽어요(신뢰도는 보지 않아요). */
+    private fun readWord(text: String): String {
+        val plain = text.all(HanjaHangul::isHanja)
+        if (plain) titleReading(text)?.let { return it }
+        val marker = COMPANY_MARKERS.firstOrNull { text.startsWith(it) || text.endsWith(it) }
+        if (marker != null) {
+            val atStart = text.startsWith(marker)
+            val body = if (atStart) text.substring(marker.length) else text.substring(0, text.length - marker.length)
+            val markerText = if (marker == "㈱" || marker == "(株)") "(주)" else HanjaHangul.toHangul(marker)
+            val read = HanjaHangul.toHangul(body)
+            return if (atStart) markerText + read else read + markerText
+        }
+        val read = HanjaHangul.toHangul(text)
+        if (!plain || Dict.BUSINESS_SUFFIXES.any { read.endsWith(it) && read.length > it.length } || Dict.isDeptToken(read)) return read
+        return nameReading(text) ?: read
     }
 
     /** 한자 줄들에서 찾은 값. 같은 칸은 글자가 큰 줄(이름)·앞 줄(그 밖)이 먼저예요. 못 찾은 칸은 ""예요. */
@@ -115,8 +224,11 @@ internal object HanjaFields {
      */
     private fun title(word: Word): String? {
         if (!word.text.all(HanjaHangul::isHanja)) return null
-        return HanjaHangul.toHangul(word.text.replace("理事", " 理事")).replace(" ", "").takeIf(Dict::isTitleToken)
+        return titleReading(word.text)
     }
+
+    private fun titleReading(hanja: String): String? =
+        HanjaHangul.toHangul(hanja.replace("理事", " 理事")).replace(" ", "").takeIf(Dict::isTitleToken)
 
     /** 법인 표시가 있거나 회사 끝말(상사, 물산 …)로 끝나면 회사예요. 표시·끝말이 아닌 글자는 자신 있게 읽었어야 해요. */
     private fun company(word: Word): String? {
@@ -144,10 +256,15 @@ internal object HanjaFields {
 
     /** 성씨와 두 글자 이름이면 이름이에요. 이름은 확인할 목록이 없어서 모든 글자를 자신 있게 읽었어야 해요. */
     private fun name(word: Word): String? {
-        val hanja = word.text
+        if (!isSure(word, word.text.indices)) return null
+        return nameReading(word.text)
+    }
+
+    /** 성씨(金 → 김)와 두 글자 이름이면 한글 이름이에요(신뢰도는 보지 않아요). */
+    private fun nameReading(hanja: String): String? {
         val compound = COMPOUND_SURNAMES.firstOrNull(hanja::startsWith)
         val surname = compound?.length ?: 1
-        if (hanja.length != surname + 2 || !hanja.all(HanjaHangul::isHanja) || !isSure(word, hanja.indices)) return null
+        if (hanja.length != surname + 2 || !hanja.all(HanjaHangul::isHanja)) return null
         val family = when {
             compound != null -> HanjaHangul.toHangul(compound)
             hanja[0] in SURNAMES -> (SURNAME_READINGS[hanja[0]] ?: HanjaHangul.reading(hanja[0])?.let(HanjaHangul::initialSound))?.toString()

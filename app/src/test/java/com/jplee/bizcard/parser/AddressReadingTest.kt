@@ -207,11 +207,15 @@ class AddressReadingTest {
     }
 
     @Test fun requestsAlternativesForHanjaCardsOnly() {
-        // 탐사 34장: 한자 주소 16장은 true, 한글 주소 18장은 false
+        // 탐사 34장: 한자 주소 16장은 true, 한글 주소 18장은 이름·회사를 확실하게 읽었으면 false(v1.3)
         assertEquals(emptyList<String>(), ParserCases.wantsAlternativeMismatches(parser))
         val (hanja, hangul) = ParserCases.probeCards.partition { ParserCases.probeId(it) in ParserCases.PROBE_HANJA_IDS }
         assertEquals(16, hanja.size)
         assertEquals(18, hangul.size)
+        assertTrue("한글 명함 대부분은 한 번만 읽어요", hangul.count { case ->
+            val result = case.toOcrResult()
+            parser.wantsAlternativeReadings(result, parser.parse(result))
+        } <= hangul.size / 3)
         // 주소 단서가 있는 줄로 잡히는 것은 14장, 한국어가 주소 줄을 통째로 빠뜨린 p07·p09는 "연락처는 있는데 주소 없음"으로 잡아요.
         val byHint = hanja.filter { case -> case.lines.any { AddressReading.isHintLine(it.text) } }.map(ParserCases::probeId)
         assertEquals(ParserCases.PROBE_HANJA_IDS - setOf("p07", "p09"), byHint.toSet())

@@ -147,11 +147,14 @@ data class ParsedCardFields(
  * 파서 결과와, 그 결과를 얼마나 믿을 수 있는지(v1.2).
  * @param review 다시 읽어도 알 수 없어서 사용자가 확인하면 좋은 칸(여러 이름으로 읽히는 영문 이름 등)과 다른 후보
  * @param rereadFields 글자를 제대로 읽었는지 확실하지 않은 칸. scan이 같은 사진을 다른 방법으로 다시 읽어 비교해요.
+ * @param keepFields 다시 읽은 값으로 바꾸지 않는 칸(v1.3). 한자로 인쇄한 줄에서 읽은 이름·회사예요. 한국어 인식기는 그 줄을
+ *   빠뜨리므로, 한국어로 다시 읽은 엉뚱한 값끼리 같아도 바꾸지 않아요.
  */
 data class CardAnalysis(
     val fields: ParsedCardFields,
     val review: CardReview = CardReview.NONE,
     val rereadFields: Set<ReviewField> = emptySet(),
+    val keepFields: Set<ReviewField> = emptySet(),
 )
 
 /** 축에 맞춘 상자 (원본 이미지 픽셀) */

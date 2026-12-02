@@ -3,22 +3,36 @@ package com.jplee.bizcard.parser
 import com.jplee.bizcard.domain.model.OcrLine
 import com.jplee.bizcard.domain.model.OcrResult
 import com.jplee.bizcard.domain.model.ParsedCardFields
+import com.jplee.bizcard.domain.model.ReviewField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 한자로 인쇄한 이름·회사·부서·직함을 한국식으로 읽고, 한국어 결과는 바꾸지 않는지 확인해요(가상 인물·회사만 써요). */
+/** 한자로 인쇄한 이름·회사·부서·직함을 한국식으로 읽고, 한국어로 확실하게 읽은 값은 바꾸지 않는지 확인해요(가상 인물·회사만 써요). */
 class HanjaFieldsTest {
 
     private val parser = ParserModule.provideCardParser()
 
-    /** 다른 인식기만 읽은 줄. 신뢰도는 글자마다 [confidence]이고, [low]의 글자만 0.3이에요. */
-    private fun line(hanja: String, height: Int = 40, confidence: Float? = 0.8f, low: String = "", text: String = ""): OcrLine =
+    /**
+     * 다른 인식기가 읽은 줄. 신뢰도는 글자마다 [confidence]이고, [low]의 글자만 0.3이에요.
+     * [text]는 한국어 인식기가 같은 자리에서 읽은 글자이고 [korean]은 그 신뢰도예요.
+     */
+    private fun line(
+        hanja: String,
+        height: Int = 40,
+        confidence: Float? = 0.8f,
+        low: String = "",
+        text: String = "",
+        korean: Float? = null,
+        top: Int = 0,
+    ): OcrLine =
         OcrLine(
-            text, 0, 0, 100, height,
+            text, 0, top, 100, top + height,
             alternatives = listOf(hanja),
             alternativeConfidences = listOf(hanja.map { c -> if (c in low) 0.3f else confidence.takeIf { c != ' ' } }),
+            confidence = korean,
         )
 
     private fun read(vararg lines: OcrLine) = HanjaFields.read(lines.toList()).let { listOf(it.name, it.company, it.department, it.title) }
@@ -79,7 +93,8 @@ class HanjaFieldsTest {
         assertEquals(listOf("", "", "", ""), read(line("金")))
     }
 
-    @Test fun fillsOnlyBlankFieldsAndNeverOverridesKorean() {
+    @Test fun keepsKoreanValuesReadWithConfidence() {
+        // 한국어로 확실하게 읽은 이름·회사는 한자 줄이 있어도 그대로예요(v1.3: 비었거나 확실하지 않은 칸만 한자 줄과 비교해요).
         val korean = listOf(OcrLine("이도윤 과장", 0, 100, 300, 160), OcrLine("가온테크", 0, 0, 300, 60), OcrLine("M. 010-0000-0001", 0, 300, 300, 330))
         val hanja = listOf(line("金佳藍", 80), line("株式會社假想商事"), line("代表理事"))
         val before = parser.parse(OcrResult("", korean))
@@ -116,12 +131,106 @@ class HanjaFieldsTest {
         assertEquals("", parser.parse(OcrResult("", listOf(unread, OcrLine("M. 010-0000-0001")))).department)
     }
 
-    @Test fun requestsHanjaReadingsWhenNameIsMissing() {
+    @Test fun requestsHanjaReadingsWhenNameOrCompanyIsUnsure() {
         val noName = OcrResult("", listOf(OcrLine("서울특별시 중구 세종대로 110"), OcrLine("M. 010-0000-0001")))
         assertTrue("이름이 없고 연락처가 있으면 한자 이름일 수 있어요", parser.wantsAlternativeReadings(noName, parser.parse(noName)))
-        val full = OcrResult("", listOf(OcrLine("김가람"), OcrLine("서울특별시 중구 세종대로 110"), OcrLine("M. 010-0000-0001")))
-        assertFalse("이름과 주소가 다 있으면 한 번만 읽어요", parser.wantsAlternativeReadings(full, parser.parse(full)))
+        // v1.3: 한국어 인식기는 한자 회사 줄을 통째로 빠뜨려서, 회사를 못 찾았거나 확실하지 않아도 한 번 더 읽어요.
+        val noCompany = OcrResult("", listOf(OcrLine("김가람"), OcrLine("서울특별시 중구 세종대로 110"), OcrLine("M. 010-0000-0001")))
+        assertTrue("회사가 없으면 한자 회사일 수 있어요", parser.wantsAlternativeReadings(noCompany, parser.parse(noCompany)))
+        val sure = OcrResult(
+            "",
+            listOf(
+                OcrLine("가온테크", 0, 0, 300, 60), OcrLine("이도윤 과장", 0, 100, 300, 160),
+                OcrLine("서울특별시 중구 세종대로 110", 0, 200, 300, 230), OcrLine("M. 010-0000-0001", 0, 300, 300, 330),
+            ),
+        )
+        assertEquals("이름·회사를 확실하게 읽은 명함", emptySet<ReviewField>(), parser.analyze(sure).rereadFields)
+        assertFalse("이름·회사·주소를 확실하게 읽었으면 한 번만 읽어요", parser.wantsAlternativeReadings(sure, parser.parse(sure)))
         val noContact = OcrResult("", listOf(OcrLine("서울특별시 중구 세종대로 110")))
         assertFalse(parser.wantsAlternativeReadings(noContact, parser.parse(noContact)))
+    }
+
+    @Test fun hanjaLinesAreReadAsHangulRows() {
+        assertEquals("김가람", HanjaFields.hangulRow(line("金佳藍"))?.text)
+        assertEquals("김가람", HanjaFields.hangulRow(line("金 佳 藍"))?.text)
+        assertEquals("(주)가상상사", HanjaFields.hangulRow(line("(株)假想商事"))?.text)
+        assertEquals("주식회사용산상사", HanjaFields.hangulRow(line("株式會社龍山商事"))?.text)
+        assertEquals("대표이사 김가람", HanjaFields.hangulRow(line("代表理事 金佳藍"))?.text)
+        // 업종 끝말로 끝나면 성씨로 시작해도 이름으로 읽지 않아요(금성전자, 김성전자 X).
+        assertEquals("금성전자", HanjaFields.hangulRow(line("金星電子"))?.text)
+        // 숫자·영문은 그대로 둬요.
+        assertEquals("가상상사 2", HanjaFields.hangulRow(line("假想商事 2"))?.text)
+        // 한자가 두 글자도 안 되면 한자 줄이 아니에요.
+        assertNull(HanjaFields.hangulRow(line("金")))
+        assertNull(HanjaFields.hangulRow(line("ABC 12")))
+    }
+
+    @Test fun hangulRowsNeedConfidentHanjaOnAverage() {
+        // 붓글씨 글꼴은 맞게 읽은 글자도 신뢰도가 낮아서, 글자마다가 아니라 낱말의 평균을 봐요(0.8, 0.3, 0.8 → 0.63).
+        assertEquals("김가람", HanjaFields.hangulRow(line("金佳藍", low = "佳"))?.text)
+        // 평균이 낮은 이름은 쓰지 않아요. 빈칸보다 틀린 이름이 되기 쉬워요.
+        assertNull(HanjaFields.hangulRow(line("金佳藍", confidence = 0.3f)))
+        // 법인 표시나 회사 끝말이 있으면 평균이 조금 낮아도 써요.
+        assertEquals("(주)가상상사", HanjaFields.hangulRow(line("(株)假想商事", confidence = 0.3f))?.text)
+        assertEquals("가상상사", HanjaFields.hangulRow(line("假想商事", confidence = 0.3f))?.text)
+        // 한글을 한자로 잘못 읽은 줄(실측 평균 0.1 안팎)은 쓰지 않아요.
+        assertNull(HanjaFields.hangulRow(line("假想商事", confidence = 0.1f)))
+        assertNull(HanjaFields.hangulRow(line("金佳藍", confidence = null)))
+    }
+
+    @Test fun onlyGarbledKoreanLinesBecomeHanjaLines() {
+        // 한국어 인식기가 한글을 거의 읽지 못하고 자신 없게 읽은 줄은 한자 줄이에요. 법인 표시의 괄호는 함께 있어도 돼요.
+        assertTrue(HanjaFields.isHanjaLine(line("(株)假想商事", confidence = 0.5f, text = "(4) 1표", korean = 0.4f)))
+        // 한글로 읽어 낸 줄은 그대로 둬요(한국어 인식기는 한글을 더 정확하게 읽어요).
+        assertFalse(HanjaFields.isHanjaLine(line("假想商事", confidence = 0.45f, text = "가상상사", korean = 0.5f)))
+        // 한국어 인식기가 자신 있게 읽은 줄도 그대로예요.
+        assertFalse(HanjaFields.isHanjaLine(line("假想商事", confidence = 0.45f, text = "AB 12", korean = 0.9f)))
+        // 다른 인식기가 모든 한자를 0.5 이상으로 읽었으면 1.1처럼 한자 줄이에요(실측: 한글을 잘못 읽은 묶음 758개 중 1개).
+        assertTrue(HanjaFields.isHanjaLine(line("假想商事", confidence = 0.6f, text = "표표표표", korean = 0.7f)))
+        // 한자가 대부분이 아니면 한자 줄이 아니에요.
+        assertFalse(HanjaFields.isHanjaLine(line("假想 TRADING CO", confidence = 0.8f, text = "TRADING CO", korean = 0.4f)))
+    }
+
+    @Test fun hangulLinesWinOverTheSameWordsInHanja() {
+        assertTrue(HanjaFields.echoes("(주)가상상사", "가상상사"))
+        assertTrue("붓글씨 한자를 한 글자 잘못 읽어도 같은 말이에요", HanjaFields.echoes("가상상자", "가상상사 주식회사"))
+        assertTrue(HanjaFields.echoes("김가람", "김 가 람"))
+        assertFalse(HanjaFields.echoes("가상상사", "서울특별시 중구 세종대로 110"))
+        assertFalse(HanjaFields.echoes("가상상사", "용산물류"))
+        assertFalse("두 글자는 직함·부서와 비교하지 않아요", HanjaFields.echoes("대성", "대리"))
+
+        // 같은 회사를 한글과 한자로 함께 적은 명함: 한글 줄을 써요.
+        val both = listOf(
+            line("(株)假想商自", 70, confidence = 0.7f), OcrLine("가상상사", 0, 90, 200, 120),
+            OcrLine("김가람 과장", 0, 140, 300, 190), OcrLine("M. 010-0000-0001", 0, 300, 300, 330),
+        )
+        assertEquals("가상상사", parser.parse(OcrResult("", both)).company)
+    }
+
+    @Test fun hanjaRowsFillMissingFieldsAndNeedReview() {
+        // 실제 명함처럼 한국어 인식기가 한자 회사 줄을 통째로 빠뜨린 명함
+        val lines = listOf(
+            line("(株)假想商事", 70, confidence = 0.6f),
+            OcrLine("김가람 과장", 0, 120, 300, 170),
+            OcrLine("M. 010-0000-0001", 0, 300, 300, 330),
+            OcrLine("서울특별시 중구 세종대로 110", 0, 350, 400, 380),
+        )
+        val analysis = parser.analyze(OcrResult("", lines))
+        assertEquals("(주)가상상사", analysis.fields.company)
+        assertEquals("김가람", analysis.fields.name)
+        // 한자에서 읽은 값은 늘 확인이 필요하다고 표시하고, 한국어로 다시 읽은 값으로 바꾸지 않아요.
+        assertEquals(setOf(ReviewField.COMPANY), analysis.review.fields)
+        assertEquals(setOf(ReviewField.COMPANY), analysis.keepFields)
+        assertFalse(ReviewField.COMPANY in analysis.rereadFields)
+
+        // 한자 이름만 있는 명함(실측 c179와 같은 꼴): 이름도 한자 줄에서 읽어요.
+        val name = listOf(
+            line("金佳藍", 90, top = 100, confidence = 0.6f, low = "佳"),
+            OcrLine("가온테크", 0, 0, 300, 60),
+            OcrLine("M. 010-0000-0001", 0, 300, 300, 330),
+        )
+        val named = parser.analyze(OcrResult("", name))
+        assertEquals("김가람", named.fields.name)
+        assertTrue(ReviewField.NAME in named.review.fields)
     }
 }

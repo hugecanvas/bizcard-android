@@ -30,7 +30,11 @@ internal object NameReview {
     private const val NAME_CANDIDATE_SCORE = 4.0
     private const val COMPANY_CANDIDATE_SCORE = 0.5
 
-    fun review(fields: ParsedCardFields, picked: NameCompanyPicker.Picked): CardAnalysis {
+    /**
+     * @param fromHanja 한자로 인쇄한 줄에서 읽은 칸(v1.3). 붓글씨 한자는 맞게 읽어도 신뢰도가 낮고 다시 읽어도 확인할 수 없어서,
+     *   늘 확인이 필요하다고 표시해요. 다른 후보에는 한글로 읽은 값이 남아요.
+     */
+    fun review(fields: ParsedCardFields, picked: NameCompanyPicker.Picked, fromHanja: Set<ReviewField> = emptySet()): CardAnalysis {
         val unsure = mutableSetOf<ReviewField>()
         val nameCandidates = mutableListOf<String>()
         var result = fields
@@ -62,6 +66,8 @@ internal object NameReview {
             .filter { it.score >= COMPANY_CANDIDATE_SCORE && it.row !== picked.name?.row }
             .map { normalizeCompany(it.value) }
             .filterNot { CompanyNames.isSame(it, result.company) }
+        val reread = rereadFields(result, picked)
+        unsure += fromHanja
         return CardAnalysis(
             fields = result,
             review = CardReview(
@@ -69,7 +75,8 @@ internal object NameReview {
                 nameCandidates = candidates(result.name, nameCandidates),
                 companyCandidates = candidates(result.company, companyCandidates),
             ),
-            rereadFields = rereadFields(result, picked),
+            rereadFields = reread - fromHanja,
+            keepFields = fromHanja,
         )
     }
 
@@ -77,12 +84,16 @@ internal object NameReview {
     private fun rereadFields(fields: ParsedCardFields, picked: NameCompanyPicker.Picked): Set<ReviewField> {
         if (listOf(fields.mobile, fields.phone, fields.fax, fields.email).all(String::isBlank)) return emptySet()
         val result = mutableSetOf<ReviewField>()
-        if (fields.name.isBlank() || picked.name?.let { isUnsureName(it, picked.names) } == true) result += ReviewField.NAME
-        if (fields.company.isBlank() || picked.company?.let { isUnsureCompany(it, picked) } == true) result += ReviewField.COMPANY
+        if (fields.name.isBlank() || ReviewField.NAME !in picked.sure && picked.name?.let { isUnsureName(it, picked.names) } == true) {
+            result += ReviewField.NAME
+        }
+        if (fields.company.isBlank() || ReviewField.COMPANY !in picked.sure && picked.company?.let { isUnsureCompany(it, picked) } == true) {
+            result += ReviewField.COMPANY
+        }
         return result
     }
 
-    private fun isUnsureName(name: NameCompanyPicker.Name, names: List<NameCompanyPicker.Name>): Boolean {
+    fun isUnsureName(name: NameCompanyPicker.Name, names: List<NameCompanyPicker.Name>): Boolean {
         // 영문·한자 이름은 점수 기준이 달라서 글자의 신뢰도만 봐요.
         if ((name.row.confidence ?: 1f) < SURE_NAME_CONFIDENCE) return true
         if (!Dict.isAllHangul(name.value)) return false
@@ -92,7 +103,7 @@ internal object NameReview {
         return name.score - rival < SURE_NAME_MARGIN
     }
 
-    private fun isUnsureCompany(company: NameCompanyPicker.Company, picked: NameCompanyPicker.Picked): Boolean {
+    fun isUnsureCompany(company: NameCompanyPicker.Company, picked: NameCompanyPicker.Picked): Boolean {
         if ((company.row.confidence ?: 1f) < SURE_COMPANY_CONFIDENCE || company.score < SURE_COMPANY_SCORE) return true
         val rival = picked.companies.filter { it !== company && it.row !== picked.name?.row }.maxOfOrNull { it.score } ?: return false
         return company.score - rival < SURE_COMPANY_MARGIN

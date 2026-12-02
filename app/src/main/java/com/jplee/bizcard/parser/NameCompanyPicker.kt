@@ -2,6 +2,7 @@ package com.jplee.bizcard.parser
 
 import com.jplee.bizcard.domain.CompanyNames
 import com.jplee.bizcard.domain.model.OcrRect
+import com.jplee.bizcard.domain.model.ReviewField
 import com.jplee.bizcard.parser.ParserDictionaries as Dict
 import kotlin.math.abs
 import kotlin.math.max
@@ -70,6 +71,8 @@ internal class NameCompanyPicker(
     private val layout: CardLayout,
     emails: List<String> = emptyList(),
     sites: List<String> = emptyList(),
+    /** 한자로 인쇄한 줄을 한국 한자음으로 읽은 행의 글(v1.3). 한국어로 확실하게 읽은 이름·회사는 이 행으로 바꾸지 않아요. */
+    private val hanjaTexts: Set<String> = emptySet(),
 ) {
     /**
      * @param words 이름이 들어 있는 행의 낱말. 한자·영문 이름이면 비어 있어요.
@@ -91,6 +94,7 @@ internal class NameCompanyPicker(
      * @param names 점수가 높은 순서의 이름 후보(값이 같은 것은 하나만)
      * @param companies 점수가 높은 순서의 회사 후보
      * @param english 영문 이름으로 보이는 글
+     * @param sure 한자 행을 빼고 골라도 확실한 칸(v1.3). 한자 행은 붓글씨를 잘못 읽은 것일 때가 많아서 경쟁 후보로 보지 않아요.
      */
     class Picked(
         val name: Name?,
@@ -98,6 +102,7 @@ internal class NameCompanyPicker(
         val names: List<Name>,
         val companies: List<Company>,
         val english: List<EnglishNames.Found>,
+        val sure: Set<ReviewField> = emptySet(),
     )
 
     private val rows = layout.rows
@@ -115,8 +120,37 @@ internal class NameCompanyPicker(
         val english = EnglishNames.find(rows)
         val names = if (hangul.any { it.score >= MIN_NAME_SCORE }) hangul else hangul + englishNames(english)
         val companies = companies()
-        val (name, company) = bestPair(names, companies)
-        return Picked(name ?: hanjaName(), company, names.sortedByDescending { it.score }, companies, english)
+        val (name, company, sure) = choose(names, companies, english)
+        return Picked(name ?: hanjaName(), company, names.sortedByDescending { it.score }, companies, english, sure)
+    }
+
+    /**
+     * 이름과 회사. 한자 행이 있으면(v1.3) 먼저 한국어 행만으로 고르고, 확실하게 읽은 칸은 그대로 둬요([NameReview]의 기준).
+     * 비었거나 확실하지 않은 칸만 한자 행까지 넣어 다시 골라요. 같은 행을 이름과 회사로 함께 쓰지 않아요.
+     */
+    private fun choose(names: List<Name>, companies: List<Company>, english: List<EnglishNames.Found>): Triple<Name?, Company?, Set<ReviewField>> {
+        val all = bestPair(names, companies)
+        if (hanjaTexts.isEmpty()) return Triple(all.first, all.second, emptySet())
+        val koreanNames = names.filter { it.row.text !in hanjaTexts }.sortedByDescending { it.score }
+        val koreanCompanies = companies.filter { it.row.text !in hanjaTexts }
+        val (name, company) = bestPair(koreanNames, koreanCompanies)
+        val korean = Picked(name, company, koreanNames, koreanCompanies, english)
+        val sureName = name?.takeIf { !NameReview.isUnsureName(it, koreanNames) }
+        val sureCompany = company?.takeIf { !NameReview.isUnsureCompany(it, korean) }
+        val sure = setOfNotNull(sureName?.let { ReviewField.NAME }, sureCompany?.let { ReviewField.COMPANY })
+        val (pickedName, pickedCompany) = when {
+            sureName != null && sureCompany != null -> sureName to sureCompany
+            sureName != null -> sureName to (
+                all.second?.takeIf { it.row !== sureName.row }
+                    ?: companies.firstOrNull { it.row !== sureName.row && it.score > MIN_COMPANY_SCORE }
+                )
+            sureCompany != null -> (
+                all.first?.takeIf { it.row !== sureCompany.row }
+                    ?: names.sortedByDescending { it.score }.firstOrNull { it.row !== sureCompany.row && it.score >= MIN_NAME_SCORE }
+                ) to sureCompany
+            else -> all
+        }
+        return Triple(pickedName, pickedCompany, sure)
     }
 
     /** 같은 줄을 동시에 쓰지 않는 짝 가운데 점수의 합이 가장 큰 것. 점수가 낮은 후보를 고르느니 비워 둬요. */

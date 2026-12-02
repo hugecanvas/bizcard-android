@@ -24,6 +24,22 @@ class ReadingVoteTest {
     private val both = setOf(NAME, COMPANY)
 
     @Test
+    fun `한자 줄에서 읽은 칸은 한국어로 다시 읽은 값으로 바꾸지 않아요`() {
+        // 한국어 인식기는 한자 줄을 빠뜨려서, 다시 읽으면 엉뚱한 줄끼리 같아질 수 있어요(v1.3).
+        val base = CardAnalysis(
+            ParsedCardFields(name = "홍길", company = "(주)가상상사"),
+            CardReview(fields = setOf(COMPANY)),
+            rereadFields = setOf(NAME),
+            keepFields = setOf(COMPANY),
+        )
+        val result = ReadingVote.merge(base, listOf(reading("홍길동", "품질최우선"), reading("홍길동", "품질최우선")))
+        assertEquals("(주)가상상사", result.fields.company)
+        assertEquals("이름은 그대로 투표해요", "홍길동", result.fields.name)
+        assertEquals("한자에서 읽은 회사는 계속 확인이 필요해요", setOf(COMPANY), result.review.fields)
+        assertEquals(listOf("품질최우선"), result.review.companyCandidates)
+    }
+
+    @Test
     fun `두 번 이상 같은 값을 쓰고 확인 표시를 하지 않아요`() {
         val result = ReadingVote.merge(
             reading("홍길", "가상전거", both),

@@ -55,12 +55,18 @@ internal object ReadingVote {
             return base.copy(review = base.review.copy(fields = base.review.fields + base.rereadFields), rereadFields = emptySet())
         }
         val readings = listOf(base) + others
-        val name = choose(readings, ::nameKey) { it.fields.name }
-        val company = choose(readings, CompanyNames::key) { it.fields.company }
+        // 한자 줄에서 읽은 칸은 한국어로 다시 읽은 값으로 바꾸지 않아요(v1.3, [CardAnalysis.keepFields]).
+        val name = if (ReviewField.NAME in base.keepFields) Choice(base.fields.name, 1, base) else choose(readings, ::nameKey) { it.fields.name }
+        val company = if (ReviewField.COMPANY in base.keepFields) {
+            Choice(base.fields.company, 1, base)
+        } else {
+            choose(readings, CompanyNames::key) { it.fields.company }
+        }
         val named = name.reading
         val needed = mutableSetOf<ReviewField>()
         // 여러 이름으로 읽히는 영문처럼 다시 읽어도 알 수 없는 것은 그대로 확인이 필요해요.
         needed += named.review.fields
+        needed += base.review.fields.filter { it in base.keepFields }
         if (ReviewField.NAME in base.rereadFields && name.votes < 2) needed += ReviewField.NAME
         if (ReviewField.COMPANY in base.rereadFields && company.votes < 2) needed += ReviewField.COMPANY
         return CardAnalysis(
