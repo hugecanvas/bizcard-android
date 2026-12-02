@@ -123,7 +123,7 @@ fun OnboardingScreen(
 private fun Introduction(busy: Boolean, onPick: () -> Unit) {
     var showGuide by rememberSaveable { mutableStateOf(false) }
     Text(
-        "명함첩",
+        "명함서랍",
         fontSize = 30.sp,
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
@@ -144,7 +144,7 @@ private fun Introduction(busy: Boolean, onPick: () -> Unit) {
         FeatureRow(
             icon = Icons.Outlined.Badge,
             title = "앱 전용 전화번호부",
-            body = "기본 주소록에는 저장하지 않아요. 명함첩 안에서만 찾고 연락해요.",
+            body = "기본 주소록에는 저장하지 않아요. 명함서랍 안에서만 찾고 연락해요.",
         )
         FeatureRow(
             icon = Icons.Outlined.VerifiedUser,

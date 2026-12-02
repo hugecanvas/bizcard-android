@@ -7,7 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-/** Material 색상표에 없는 명함첩의 색([Palette]). 화면에서는 [BizCardTheme]의 `LocalWalletColors.current`로 써요. */
+/** Material 색상표에 없는 명함서랍의 색([Palette]). 화면에서는 [BizCardTheme]의 `LocalWalletColors.current`로 써요. */
 @Immutable
 class WalletColors(palette: Palette) {
     val header = Color(palette.header)

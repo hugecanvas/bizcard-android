@@ -187,7 +187,7 @@ fun CardListScreen(
         snackbarHostState = snackbarHostState,
         header = {
             Column(Modifier.padding(bottom = if (favorites.isEmpty()) 16.dp else 20.dp)) {
-                HeaderBar(title = "명함첩") {
+                HeaderBar(title = "명함서랍") {
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, contentDescription = "설정") }
                 }
                 SearchField(query = vm.query, onQueryChange = vm::onQueryChange, onClear = vm::clearQuery)

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 공용 문자열. 각 모듈 담당자는 자기 파일(strings_ui.xml, strings_scan.xml 등)을 따로 만들어 충돌을 피해요. -->
 <resources>
-    <string name="app_name">명함첩</string>
+    <!-- 앱 이름(홈 화면 아이콘 아래). 한국어 휴대폰에서는 values-ko의 "명함서랍"이 보여요. 1.2.0까지는 "명함첩"이었어요. -->
+    <string name="app_name">Bizcard Drawer</string>
 </resources>
