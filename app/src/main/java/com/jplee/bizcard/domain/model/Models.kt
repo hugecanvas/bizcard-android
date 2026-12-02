@@ -46,7 +46,8 @@ data class BusinessCard(
 
     companion object {
         /** 지금 앱의 인식 규칙 버전. 이보다 낮은 버전으로 읽은 명함은 "저장된 명함 다시 확인" 대상이에요. */
-        const val READING_VERSION = 3
+        // 3: 1.2(이름·회사 고르기, 영문 이름, 전화번호), 4: 1.3(한자로 인쇄한 이름·회사)
+        const val READING_VERSION = 4
     }
 }
 
