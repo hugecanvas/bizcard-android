@@ -766,6 +766,7 @@ object ParserCases {
         "com.jplee.bizcard.parser.EnglishAddress",
         "com.jplee.bizcard.parser.EnglishNames",
         "com.jplee.bizcard.parser.NameCompanyPickerKt",
+        "com.jplee.bizcard.parser.HanjaFields",
     )
 
     /** 기대값과 다른 케이스를 설명 문자열로 돌려줘요. 파싱 중 예외/오류(초기화 실패 포함)도 실패로 담아요. */
