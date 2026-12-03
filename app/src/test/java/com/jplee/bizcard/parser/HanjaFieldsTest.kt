@@ -324,4 +324,23 @@ class HanjaFieldsTest {
         assertEquals("김가람", named.fields.name)
         assertTrue(ReviewField.NAME in named.review.fields)
     }
+
+    @Test fun twoLetterHanjaNamesAreConfirmedByTheEmailId() {
+        // 두 글자 한자 이름 뒤에 서명이 한 글자로 붙어 읽힌 꼴(v1.3.2, 가상 인물). 메일 아이디의 로마자로 이름 길이를 정해요.
+        fun card(email: String?) = listOfNotNull(
+            OcrLine("가상기술연구원", 0, 0, 600, 80, confidence = 0.8f),
+            OcrLine("책임연구원", 600, 220, 900, 270, confidence = 0.8f),
+            OcrLine("", 100, 200, 500, 310, alternatives = listOf("韓勳乙"), alternativeConfidences = listOf(listOf(0.66f, 0.16f, 0.12f))),
+            OcrLine("M. 010-0000-0001", 0, 400, 400, 440, confidence = 0.8f),
+            email?.let { OcrLine(it, 0, 460, 400, 500, confidence = 0.8f) },
+        )
+        for (email in listOf("E-mail hoon7@example.re.kr", "E-mail hoon.han@example.re.kr")) {
+            val analysis = parser.analyze(OcrResult("", card(email)))
+            assertEquals(email, "한훈", analysis.fields.name)
+            assertTrue("한자에서 읽은 이름은 확인이 필요해요", ReviewField.NAME in analysis.review.fields)
+        }
+        // 아이디에서 '훈' 뒤에 다른 음절이 있으면 세 글자 이름일 수 있어 줄이지 않고, 메일이 없으면 예전처럼 읽지 않아요.
+        assertEquals("", parser.parse(OcrResult("", card("E-mail hoonmin7@example.re.kr"))).name)
+        assertEquals("", parser.parse(OcrResult("", card(null))).name)
+    }
 }

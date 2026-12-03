@@ -133,7 +133,7 @@ internal object HanjaFields {
      * 성씨와 이름 글자면 이름으로(金佳藍 → 김가람), 그 밖의 한자는 독음으로 읽어요. 숫자·영문은 그대로 둬요.
      * 한자 글자의 평균 신뢰도가 [minConfidence]보다 낮은 낱말은 빼요. 쓸 수 있는 한자가 두 글자도 안 되면 null이에요.
      */
-    fun hangulRow(line: OcrLine, minConfidence: Float = MIN_ROW_CONFIDENCE): Row? {
+    fun hangulRow(line: OcrLine, minConfidence: Float = MIN_ROW_CONFIDENCE, emailIds: List<String> = emptyList()): Row? {
         val out = mutableListOf<String>()
         val used = mutableListOf<Float>()
         var afterTitle = false
@@ -141,6 +141,14 @@ internal object HanjaFields {
             val hanja = word.text.indices.filter { HanjaHangul.isHanja(word.text[it]) }
             if (hanja.isEmpty()) {
                 out += word.text
+                afterTitle = false
+                continue
+            }
+            // 메일 아이디로 확인되는 한자 이름은 신뢰도가 조금 낮아도 쓰고, 뒤에 붙은 서명·무늬 글자는 빼요(v1.3.2).
+            val confirmed = confirmedName(word, emailIds)
+            if (confirmed != null) {
+                used += confirmed.second
+                out += confirmed.first
                 afterTitle = false
                 continue
             }
@@ -480,13 +488,54 @@ internal object HanjaFields {
         val compound = COMPOUND_SURNAMES.firstOrNull(hanja::startsWith)
         val surname = compound?.length ?: 1
         if (hanja.length != surname + 2 || !hanja.all(HanjaHangul::isHanja)) return null
-        val family = when {
-            compound != null -> HanjaHangul.toHangul(compound)
-            hanja[0] in SURNAMES -> (SURNAME_READINGS[hanja[0]] ?: HanjaHangul.reading(hanja[0])?.let(HanjaHangul::initialSound))?.toString()
-            else -> null
-        } ?: return null
+        val family = familyReading(hanja, compound) ?: return null
         val full = family + HanjaHangul.toHangul(hanja.substring(surname))
         return full.takeIf { Dict.koreanNameScore(it) >= 3 }
+    }
+
+    /** 성씨 독음(金 → 김, 李 → 이, 南宮 → 남궁). 성씨가 아니면 null이에요. */
+    private fun familyReading(hanja: String, compound: String?): String? = when {
+        compound != null -> HanjaHangul.toHangul(compound)
+        hanja[0] in SURNAMES -> (SURNAME_READINGS[hanja[0]] ?: HanjaHangul.reading(hanja[0])?.let(HanjaHangul::initialSound))?.toString()
+        else -> null
+    }
+
+    /**
+     * 메일 아이디에 이름 글자의 로마자가 있으면(韓勳 + hoon7@ → 훈 hoon) 그 길이까지를 이름으로 읽어요(v1.3.2).
+     * 두 글자 이름(성 + 한 글자)도 돼요. 성씨는 자신 있게([MIN_CONFIDENCE]) 읽었어야 하고, 이름까지의 평균은
+     * [MIN_SHAPED_CONFIDENCE] 이상이어야 해요. 뒤에 남은 글자(서명·무늬)는 버려요.
+     * @return 한글 이름과 쓴 글자의 신뢰도
+     */
+    private fun confirmedName(word: Word, emailIds: List<String>): Pair<String, List<Float>>? {
+        val text = word.text
+        if (emailIds.isEmpty() || text.length !in 2..4 || !text.all(HanjaHangul::isHanja)) return null
+        val compound = COMPOUND_SURNAMES.firstOrNull(text::startsWith)
+        val surname = compound?.length ?: 1
+        if (text.length <= surname || (0 until surname).any { (word.confidence[it] ?: 0f) < MIN_CONFIDENCE }) return null
+        val family = familyReading(text, compound) ?: return null
+        val ids = emailIds.map { id -> id.lowercase().filter { it in 'a'..'z' } }.filter { it.length >= 3 }
+        for (end in minOf(text.length, surname + 2) downTo surname + 1) {
+            val given = HanjaHangul.toHangul(text.substring(surname, end))
+            if (given.length != end - surname || !Dict.isAllHangul(given) || ids.none { romanIn(it, given, family) }) continue
+            val confidence = (0 until end).map { word.confidence[it] ?: 0f }
+            if (confidence.average() < MIN_SHAPED_CONFIDENCE) continue
+            return family + given to confidence
+        }
+        return null
+    }
+
+    /**
+     * 메일 아이디(영문자만)에 이름 글자의 로마자가 있는지. 한 글자 이름은 세 글자 이상 로마자이고, 그 뒤에 남은 글자가 한 글자 이하이거나
+     * 성씨 로마자일 때만이에요("hoon7", "hoon.han"의 훈은 되고, "hoonmin"의 훈은 뒤에 다른 음절이 있어 세 글자 이름일 수 있으니 안 돼요).
+     */
+    private fun romanIn(id: String, given: String, family: String): Boolean = when (given.length) {
+        1 -> RomanNames.variants(given[0]).keys.filter { it.length >= 3 }.any { roman ->
+            generateSequence(id.indexOf(roman)) { at -> id.indexOf(roman, at + 1).takeIf { it >= 0 } }
+                .takeWhile { it >= 0 }
+                .any { at -> id.substring(at + roman.length).let { rest -> rest.length <= 1 || rest in RomanNames.surnameForms(family) } }
+        }
+        2 -> RomanNames.containsRomanOf(id, given)
+        else -> false
     }
 
     private fun isSure(word: Word, range: IntRange): Boolean = range.all { (word.confidence[it] ?: 0f) >= MIN_CONFIDENCE }

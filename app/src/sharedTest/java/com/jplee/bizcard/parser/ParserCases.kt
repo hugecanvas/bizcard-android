@@ -86,6 +86,21 @@ object ParserCases {
         card("l588-0034", ParsedCardFields(phone = "1588-0034")),
         card("oIo-oooo-oooo", ParsedCardFields()),
         card("demo0I0-0000-0035@example.com", ParsedCardFields(email = "demo0i0-0000-0035@example.com")),
+        // v1.3.2: 한 글자씩 띄어 쓴 직함. 영문 직함보다 앞서고, 붙여 쓴 한글 직함이 따로 있으면 그쪽을 써요. 구간 일부만 잇지 않아요.
+        card("홍가온\n부 장", ParsedCardFields(name = "홍가온", jobTitle = "부장")),
+        card("홍가온\n부 장\nManager", ParsedCardFields(name = "홍가온", jobTitle = "부장")),
+        card("홍가온\n이 사\n공학박사", ParsedCardFields(name = "홍가온", jobTitle = "공학박사")),
+        card("홍가온\n가 상 이 사", ParsedCardFields(name = "홍가온")),
+        // v1.3.2: 메일 아이디·웹 주소의 쉼표, 가운데가 띄어 읽힌 메일 도메인(웹 주소로 바로잡음), "+ 82" 번호
+        card("gil,dong@example.com", ParsedCardFields(email = "gil.dong@example.com")),
+        card("www.example.com,gil@example.com", ParsedCardFields(email = "gil@example.com", website = "www.example.com")),
+        card("010-0000-0061,gil@example.com", ParsedCardFields(mobile = "010-0000-0061", email = "gil@example.com")),
+        card("www.example.co,kr", ParsedCardFields(website = "www.example.co.kr")),
+        card("E-mail gildong@exanple site.co.kr\nwww.example-site.co.kr",
+            ParsedCardFields(email = "gildong@example-site.co.kr", website = "www.example-site.co.kr")),
+        card("gildong@sample site.co.kr", ParsedCardFields()),
+        card("FAX :+ 82-51-000-0062", ParsedCardFields(fax = "051-000-0062")),
+        card("CELL: + 82-10-0000-0063", ParsedCardFields(mobile = "010-0000-0063")),
         card("!!\n12345", ParsedCardFields()),
         card("", ParsedCardFields()),
     )

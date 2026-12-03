@@ -186,8 +186,10 @@ class KoreanCardParser : CardParser {
             }
         }
         // 같은 높이에 나뉘어 읽힌 한자 조각(假想 … 物産, 代表李 度 允)을 이어 한국 한자음으로 읽고, 첫 조각의 자리에 넣어요.
+        // 메일 아이디로 한자 이름을 확인해요(v1.3.2).
+        val emailIds = contacts.emailIds()
         val hanjaRows = HanjaFields.joinFragments(fragments.map { it.first }).mapNotNull { (members, line) ->
-            HanjaFields.hangulRow(line)?.let { row -> Triple(members.minOf { fragments[it].second }, line, row) }
+            HanjaFields.hangulRow(line, emailIds = emailIds)?.let { row -> Triple(members.minOf { fragments[it].second }, line, row) }
         }
         for ((at, line, row) in hanjaRows.sortedByDescending { it.first }) {
             kept.add(at, line.copy(text = row.text, confidence = row.confidence, tokens = emptyList()) to LineKind.TEXT)
@@ -236,13 +238,16 @@ class KoreanCardParser : CardParser {
         val name = picked.name
         var department = ""
         var title = ""
+        // v1.3.2: 한 글자씩 띄어 쓴 직함("부 장")은 붙여 쓴 한글 직함이 없을 때만 써요(두 줄로 쌓은 직함은 예전처럼 붙여 쓴 쪽).
+        var spacedTitle = ""
         for (row in rows) {
             val isNameRow = name != null && row === name.row
             if (row === picked.company?.row || row.kind != LineKind.TEXT && !isNameRow || row.exploded && row.joined == 0) continue
             // 한글 이름은 낱말 단위로, 영문·한자 이름은 글자로 빼요.
             val inName = isNameRow && name.words.isNotEmpty()
             val text = if (isNameRow && !inName) row.text.replace(name.value, " ").trim() else row.text
-            val tokens = if (inName) wordsBesideName(name) else text.split(words).filter(String::isNotBlank)
+            val split = text.split(words).filter(String::isNotBlank)
+            val tokens = if (inName) wordsBesideName(name) else joinSpacedWords(split)
             val job = tokens.filter(Dict::isTitleToken)
             val others = tokens.filterNot(Dict::isTitleToken)
             val dept = others.firstOrNull { Dict.isDeptToken(it) || it.trimEnd('.').lowercase() in Dict.ENGLISH_DEPT_WORDS }
@@ -254,7 +259,10 @@ class KoreanCardParser : CardParser {
                 else -> others
             }
             if (department.isEmpty() && row.kind == LineKind.TEXT) department = deptWords.joinToString(" ")
-            if (job.isNotEmpty() && (title.isEmpty() || inName)) {
+            val spacedOnly = !inName && job.isNotEmpty() && job.none { it in split }
+            if (spacedOnly) {
+                if (spacedTitle.isEmpty()) spacedTitle = job.joinToString(" ")
+            } else if (job.isNotEmpty() && (title.isEmpty() || inName)) {
                 val remainder = (others - deptWords.toSet()).joinToString(" ")
                 // "Senior Engineer"처럼 직함 낱말 앞뒤의 영문까지가 직함이에요.
                 val isWhole = !inName && dept == null && remainder.any(Char::isLetter) && remainder.none(Dict::isHangul) &&
@@ -262,7 +270,9 @@ class KoreanCardParser : CardParser {
                 title = if (isWhole) text else job.joinToString(" ")
             }
         }
-        return department to title
+        // 띄어 쓴 한글 직함은 영문 직함보다는 앞서요.
+        val useSpaced = spacedTitle.isNotEmpty() && (title.isEmpty() || !Dict.containsHangul(title))
+        return department to if (useSpaced) spacedTitle else title
     }
 
     /** 이름이 있는 행에서 이름을 뺀 낱말. 이름에 붙지 않은 낱말은 직함을 떼지 않은 그대로 써요("괴과장"에서 "과장"을 꺼내지 않아요). */
@@ -355,6 +365,27 @@ class KoreanCardParser : CardParser {
         private fun sourcesOf(line: OcrLine): List<AddressReading.Source> =
             line.alternatives.mapIndexed { i, text -> AddressReading.Source(text, line.alternativeConfidences.getOrNull(i).orEmpty()) }
     }
+}
+
+/**
+ * 한 글자씩 띄어 쓴 직함·부서("부 장", "기 술 연 구 소")를 이어요(v1.3.2). 한 글자 낱말이 이어진 구간을 통째로 이은 말이
+ * 직함이나 부서일 때만이에요(구간의 일부만 잇지 않아요).
+ */
+private fun joinSpacedWords(tokens: List<String>): List<String> {
+    val out = mutableListOf<String>()
+    var i = 0
+    while (i < tokens.size) {
+        var j = i
+        while (j < tokens.size && tokens[j].length == 1 && Dict.isHangul(tokens[j][0])) j++
+        if (j == i) {
+            out += tokens[i++]
+            continue
+        }
+        val joined = tokens.subList(i, j).joinToString("")
+        if (j - i >= 2 && (Dict.isTitleToken(joined) || Dict.isDeptToken(joined))) out += joined else out += tokens.subList(i, j)
+        i = j
+    }
+    return out
 }
 
 /**
