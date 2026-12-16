@@ -890,6 +890,17 @@ class ScanProcessorTest {
     // ---------- 사본 정리 ----------
 
     @Test
+    fun cleanupPreservesArchivedImageOutsideVisibleList() = runTest {
+        val archived = "/data/cards/archived.jpg"
+        repository.archiveImages.add(archived)
+        images.existing += archived
+        images.existing += "/data/cards/unreferenced.jpg"
+        assertEquals(1, processor.cleanupOrphanImages())
+        assertEquals(listOf("/data/cards/unreferenced.jpg"), images.deleted)
+        assertTrue(archived in images.existing)
+    }
+
+    @Test
     fun `사본 정리는 명함이 참조하는 경로를 넘겨요`() = runTest {
         val keep = storedCard(path = "/data/cards/keep.jpg")
         images.existing += "/data/cards/orphan.jpg"

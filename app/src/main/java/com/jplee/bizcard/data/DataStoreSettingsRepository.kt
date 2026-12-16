@@ -2,6 +2,7 @@ package com.jplee.bizcard.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -39,6 +40,10 @@ class DataStoreSettingsRepository(
         dataStore.edit { it[SettingsKeys.SORT_ORDER] = order.name }
     }
 
+    override suspend fun setCallerIdEnabled(enabled: Boolean) {
+        dataStore.edit { it[SettingsKeys.CALLER_ID_ENABLED] = enabled }
+    }
+
     override suspend fun setLastScanAt(timestamp: Long) {
         dataStore.edit { it[SettingsKeys.LAST_SCAN_AT] = timestamp }
     }
@@ -51,6 +56,7 @@ class DataStoreSettingsRepository(
 
 /** 설정 키와 Preferences → AppSettings 변환 */
 internal object SettingsKeys {
+    val CALLER_ID_ENABLED = booleanPreferencesKey("caller_id_enabled")
     val FOLDER_URI = stringPreferencesKey("folder_uri")
     /** SortOrder.name 으로 저장 */
     val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -64,6 +70,7 @@ internal object SettingsKeys {
             folderUri = prefs[FOLDER_URI]?.takeIf { it.isNotBlank() },
             sortOrder = prefs[SORT_ORDER]?.let { saved -> SortOrder.entries.firstOrNull { it.name == saved } }
                 ?: defaults.sortOrder,
+            callerIdEnabled = prefs[CALLER_ID_ENABLED] ?: false,
             lastScanAt = prefs[LAST_SCAN_AT] ?: defaults.lastScanAt,
             parserVersion = prefs[PARSER_VERSION]?.coerceAtLeast(0) ?: defaults.parserVersion,
         )

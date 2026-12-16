@@ -6,10 +6,10 @@ import kotlin.coroutines.cancellation.CancellationException
 
 /** SAF 영구 권한 조작 (Android 구현: [SafFolderManager] 안의 ContentResolver 어댑터) */
 internal interface FolderPermissions {
-    /** 영구 읽기 권한을 얻어요. 실패하면 SecurityException */
+    /** 영구 읽기 권한과 지원되는 경우 쓰기 권한을 얻어요. 실패하면 SecurityException */
     fun take(treeUri: String)
 
-    /** 영구 읽기 권한을 돌려줘요. */
+    /** 이 폴더에 유지한 읽기·쓰기 권한을 돌려줘요. */
     fun release(treeUri: String)
 
     /** 지금 영구 읽기 권한이 있는 폴더(tree) URI들 */

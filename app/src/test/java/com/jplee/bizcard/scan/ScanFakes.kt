@@ -98,6 +98,9 @@ internal class FakeCardImages : CardImages {
  */
 internal class FakeCardRepository : CardRepository {
     val cards = linkedMapOf<Long, BusinessCard>()
+    val archiveImages = mutableSetOf<String>()
+    override suspend fun referencedImagePaths(): Set<String> =
+        cards.values.mapNotNull { it.imagePath }.toSet() + archiveImages
     val imports = linkedMapOf<String, ImportRecord>()
     var failRegister = false
     var failUpdateOcr = false
@@ -225,6 +228,10 @@ internal class FakeSettingsRepository(folderUri: String? = null, parserVersion: 
     val savedFolders = mutableListOf<String?>()
     val savedParserVersions = mutableListOf<Int>()
     var parserVersionSaveError: (() -> Throwable)? = null
+
+    override suspend fun setCallerIdEnabled(enabled: Boolean) {
+        state.value = state.value.copy(callerIdEnabled = enabled)
+    }
 
     override suspend fun setParserVersion(version: Int) {
         parserVersionSaveError?.let { throw it() }

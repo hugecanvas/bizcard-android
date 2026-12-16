@@ -12,7 +12,6 @@ import com.jplee.bizcard.domain.model.ScanSummary
 import com.jplee.bizcard.domain.model.valueOf
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.coroutines.cancellation.CancellationException
@@ -471,8 +470,8 @@ internal class ScanProcessor(
 
     /** 어떤 명함도 참조하지 않는 사본을 지워요. 스캔 완료 때 불러요. 실패해도 스캔 결과에는 영향이 없어요. */
     suspend fun cleanupOrphanImages(): Int = try {
-        val referenced = cardRepository.observeCards().first().mapNotNull { it.imagePath }.toSet()
-        images.deleteOrphans(referenced)
+        // 화면 목록에는 병합 보관본이 빠지므로 저장소 전체의 파일 참조를 확인한다.
+        images.deleteOrphans(cardRepository.referencedImagePaths())
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {

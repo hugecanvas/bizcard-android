@@ -36,6 +36,19 @@ class SettingsViewModelTest {
     private val scanner = FakeCardScanner()
     private val repo = FakeCardRepository()
 
+    @Test
+    fun callerIdToggleDoesNotChangeOtherSettings() = runTest(main.dispatcher) {
+        val prefs = FakeSettingsRepository()
+        val vm = SettingsViewModel(prefs, repo, FakeFolderManager(), scanner, main.dispatcher)
+        val before = prefs.current()
+        vm.setCallerIdEnabled(true)
+        runCurrent()
+        assertEquals(before.copy(callerIdEnabled = true), prefs.current())
+        vm.setCallerIdEnabled(false)
+        runCurrent()
+        assertEquals(before, prefs.current())
+    }
+
     private fun viewModel() = SettingsViewModel(
         settingsRepository = FakeSettingsRepository(),
         cardRepository = repo,

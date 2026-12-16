@@ -83,6 +83,7 @@ class FakeCardRepository(initial: List<BusinessCard> = emptyList()) : CardReposi
     override fun observeCard(id: Long): Flow<BusinessCard?> = cards.map { list -> list.find { it.id == id } }
 
     override suspend fun getCard(id: Long): BusinessCard? = cards.value.find { it.id == id }
+    override suspend fun referencedImagePaths(): Set<String> = cards.value.mapNotNull { it.imagePath }.toSet()
 
     override suspend fun insertCard(card: BusinessCard): Long {
         val id = (cards.value.maxOfOrNull { it.id } ?: 0L) + 1
@@ -125,6 +126,7 @@ class FakeSettingsRepository(initial: AppSettings = AppSettings(folderUri = "con
     override suspend fun current(): AppSettings = state.value
     override suspend fun setFolderUri(uri: String?) = state.update { it.copy(folderUri = uri) }
     override suspend fun setSortOrder(order: SortOrder) = state.update { it.copy(sortOrder = order) }
+    override suspend fun setCallerIdEnabled(enabled: Boolean) = state.update { it.copy(callerIdEnabled = enabled) }
     override suspend fun setLastScanAt(timestamp: Long) = state.update { it.copy(lastScanAt = timestamp) }
 }
 

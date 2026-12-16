@@ -231,7 +231,7 @@ fun CardDetailScreen(
                 onDismissRequest = vm::dismissConfirm,
                 title = { Text("명함을 삭제할까요?") },
                 text = {
-                    Text("'${card.displayName}' 명함을 삭제해요. 삭제한 명함은 되돌릴 수 없고, 폴더의 원본 사진은 지워지지 않아요.")
+                    Text("'${card.displayName}' 명함과 여기에 병합해 보관한 명함을 삭제해요. 되돌릴 수 없어요. 폴더의 원본 사진은 남아요.")
                 },
                 confirmButton = {
                     TextButton(onClick = vm::confirm) {

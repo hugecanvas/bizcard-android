@@ -32,7 +32,9 @@ object StatusBanners {
             val running = state as ScanState.Running
             return StatusBanner.Progress(text, running.processed, running.total)
         }
-        if (state is ScanState.Failed) return forFailure(state.kind)
+        if (state is ScanState.Failed && !(state.kind == ScanFailure.FOLDER_ACCESS &&
+                folder != null && folder.folderUri == null)
+        ) return forFailure(state.kind)
         if (folder != null && !folder.accessible) {
             return if (folder.folderUri == null) {
                 StatusBanner.Error(

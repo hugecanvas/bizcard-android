@@ -40,6 +40,20 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun callerIdRequiresExplicitOptInAndPersistsOnThisDevice() = runBlocking {
+        val store = FakePreferencesDataStore()
+        val repo = DataStoreSettingsRepository(store)
+        assertEquals(false, repo.current().callerIdEnabled)
+        repo.setCallerIdEnabled(true)
+        repo.setLastScanAt(42L)
+        val reopened = DataStoreSettingsRepository(store)
+        assertEquals(true, reopened.current().callerIdEnabled)
+        reopened.setCallerIdEnabled(false)
+        assertEquals(AppSettings(lastScanAt = 42L), repo.current())
+        assertEquals(false, DataStoreSettingsRepository(FailingReadDataStore(IOException())).current().callerIdEnabled)
+    }
+
+    @Test
     fun toSettings_emptyIsDefaults() {
         assertEquals(AppSettings(), SettingsKeys.toSettings(preferencesOf()))
     }

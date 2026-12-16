@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,6 +23,7 @@ import com.jplee.bizcard.ui.edit.CardEditScreen
 import com.jplee.bizcard.ui.navigation.Routes
 import com.jplee.bizcard.ui.onboarding.OnboardingScreen
 import com.jplee.bizcard.ui.settings.SettingsScreen
+import com.jplee.bizcard.ui.duplicates.DuplicatesScreen
 import com.jplee.bizcard.ui.suggestions.SuggestionsScreen
 import com.jplee.bizcard.ui.theme.BizCardTheme
 import com.jplee.bizcard.ui.theme.LocalWalletColors
@@ -31,7 +33,7 @@ import com.jplee.bizcard.ui.theme.LocalWalletColors
  * 시작 화면: 폴더 미지정 → 온보딩, 지정됨 → 명함 목록. 설정을 읽는 동안에는 빈 화면이에요.
  */
 @Composable
-fun BizCardRoot(container: AppContainer) {
+fun BizCardRoot(container: AppContainer, callerCardId: Long? = null, onCallerOpened: () -> Unit = {}) {
     BizCardTheme {
         // 설정을 읽는 동안에도 화면 머리글과 같은 색이라 흰 화면이 번쩍이지 않아요.
         Surface(
@@ -41,16 +43,27 @@ fun BizCardRoot(container: AppContainer) {
         ) {
             val rootVm: RootViewModel = viewModel(factory = RootViewModel.factory(container))
             val startRoute by rootVm.startRoute.collectAsStateWithLifecycle()
-            startRoute?.let { BizCardNavHost(container = container, startRoute = it) }
+            startRoute?.let { BizCardNavHost(container, it, callerCardId, onCallerOpened) }
         }
     }
 }
 
 @Composable
-private fun BizCardNavHost(container: AppContainer, startRoute: String) {
+private fun BizCardNavHost(
+    container: AppContainer,
+    startRoute: String,
+    callerCardId: Long?,
+    onCallerOpened: () -> Unit,
+) {
     val navController = rememberNavController()
     val idArgument = listOf(navArgument(Routes.ARG_ID) { type = NavType.LongType })
 
+    LaunchedEffect(callerCardId) {
+        if (callerCardId != null) {
+            navController.navigate(Routes.cardDetail(callerCardId)) { launchSingleTop = true }
+            onCallerOpened()
+        }
+    }
     NavHost(navController = navController, startDestination = startRoute) {
         composable(Routes.ONBOARDING) { entry ->
             OnboardingScreen(
@@ -70,6 +83,7 @@ private fun BizCardNavHost(container: AppContainer, startRoute: String) {
                 container = container,
                 onOpenCard = { id -> if (navController.isCurrent(entry)) navController.navigate(Routes.cardDetail(id)) },
                 onOpenSettings = { if (navController.isCurrent(entry)) navController.navigate(Routes.SETTINGS) },
+                onOpenDuplicates = { if (navController.isCurrent(entry)) navController.navigate(Routes.DUPLICATES) },
             )
         }
         composable(Routes.CARD_DETAIL, arguments = idArgument) { entry ->
@@ -95,7 +109,11 @@ private fun BizCardNavHost(container: AppContainer, startRoute: String) {
                 container = container,
                 onBack = { navController.popIfCurrent(entry) },
                 onOpenSuggestions = { if (navController.isCurrent(entry)) navController.navigate(Routes.SUGGESTIONS) },
+                onOpenDuplicates = { if (navController.isCurrent(entry)) navController.navigate(Routes.DUPLICATES) },
             )
+        }
+        composable(Routes.DUPLICATES) { entry ->
+            DuplicatesScreen(container, onBack = { navController.popIfCurrent(entry) })
         }
         composable(Routes.SUGGESTIONS) { entry ->
             SuggestionsScreen(

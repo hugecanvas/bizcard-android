@@ -8,7 +8,7 @@ plugins {
 
 // 릴리스 서명 정보: keystore.properties는 git에 올리지 않는 로컬 파일이에요.
 val keystoreProps = Properties().apply {
-    val file = rootProject.file("keystore.properties")
+    val file = rootProject.file(providers.gradleProperty("bizcard.signingFile").getOrElse("keystore.properties"))
     if (file.exists()) file.inputStream().use { load(it) }
 }
 val hasReleaseKeystore = keystoreProps.getProperty("storeFile") != null
@@ -21,8 +21,8 @@ android {
         applicationId = "com.jplee.bizcard"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.3.2"
+        versionCode = 10
+        versionName = "1.7.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

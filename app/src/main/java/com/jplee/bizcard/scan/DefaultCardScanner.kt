@@ -2,6 +2,7 @@ package com.jplee.bizcard.scan
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.sync.withLock
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.work.Constraints
@@ -59,7 +60,9 @@ internal class DefaultCardScanner(
     private val controller = ScanController(
         settings = settingsRepository,
         hasAccess = { folder -> folderManager.hasAccess(folder) },
-        listFiles = { folder -> lister.listImages(Uri.parse(folder)) },
+        listFiles = { folder ->
+            CameraStorage.folderLock.withLock { lister.listImages(Uri.parse(folder)) }
+        },
         processor = processor,
         messageFor = ::messageFor,
         log = { message, error -> Log.w(TAG, message, error) },

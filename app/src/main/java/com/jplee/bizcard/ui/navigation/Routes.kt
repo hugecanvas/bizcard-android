@@ -5,6 +5,7 @@ object Routes {
     const val ONBOARDING = "onboarding"
     const val CARDS = "cards"
     const val SETTINGS = "settings"
+    const val DUPLICATES = "duplicates"
 
     /** 저장된 명함을 다시 확인해 찾은 값 고르기(v1.2) */
     const val SUGGESTIONS = "suggestions"

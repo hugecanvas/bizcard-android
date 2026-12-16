@@ -7,6 +7,7 @@ import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
 import com.jplee.bizcard.data.SearchText
+import com.jplee.bizcard.domain.CallerCard
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.CardReview
 import com.jplee.bizcard.domain.model.ImportStatus
@@ -18,7 +19,31 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 abstract class CardDao {
 
-    @Query("SELECT * FROM cards ORDER BY favorite DESC, createdAt DESC")
+    @Query(
+        """SELECT id, name, nameEn, company, jobTitle, mobile, phone FROM cards
+           WHERE mergedInto IS NULL AND instr(searchDigits, :fragment) > 0""",
+    )
+    abstract suspend fun callerCandidates(fragment: String): List<CallerCard>
+
+    @Query("SELECT * FROM cards ORDER BY id")
+    abstract suspend fun backupCards(): List<CardEntity>
+
+    @Query("SELECT * FROM card_suggestions")
+    abstract suspend fun backupSuggestions(): List<SuggestionEntity>
+
+    @Query("SELECT * FROM cards WHERE mergedInto IS NOT NULL ORDER BY id DESC")
+    abstract fun observeArchived(): Flow<List<CardEntity>>
+
+    @Query("SELECT * FROM cards WHERE mergedInto = :owner")
+    abstract suspend fun archivedFor(owner: Long): List<CardEntity>
+
+    @Query("UPDATE cards SET mergedInto = :owner WHERE id = :other OR mergedInto = :other")
+    abstract suspend fun archiveUnder(other: Long, owner: Long): Int
+
+    @Query("UPDATE cards SET mergedInto = NULL WHERE id = :id AND mergedInto = :owner")
+    abstract suspend fun separate(id: Long, owner: Long): Int
+
+    @Query("SELECT * FROM cards WHERE mergedInto IS NULL ORDER BY favorite DESC, createdAt DESC")
     abstract fun observeAll(): Flow<List<CardEntity>>
 
     /**
@@ -31,7 +56,7 @@ abstract class CardDao {
     @Query(
         """
         SELECT * FROM cards
-        WHERE name LIKE :text ESCAPE '\'
+        WHERE mergedInto IS NULL AND (name LIKE :text ESCAPE '\'
            OR nameEn LIKE :text ESCAPE '\'
            OR company LIKE :text ESCAPE '\'
            OR department LIKE :text ESCAPE '\'
@@ -41,13 +66,13 @@ abstract class CardDao {
            OR address LIKE :text ESCAPE '\'
            OR memo LIKE :text ESCAPE '\'
            OR (:digits IS NOT NULL AND searchDigits LIKE :digits ESCAPE '\')
-           OR (:initials IS NOT NULL AND searchInitials LIKE :initials ESCAPE '\')
+           OR (:initials IS NOT NULL AND searchInitials LIKE :initials ESCAPE '\'))
         ORDER BY favorite DESC, createdAt DESC
         """,
     )
     abstract fun search(text: String, digits: String?, initials: String?): Flow<List<CardEntity>>
 
-    @Query("SELECT * FROM cards WHERE id = :id")
+    @Query("SELECT * FROM cards WHERE id = :id AND mergedInto IS NULL")
     abstract fun observeById(id: Long): Flow<CardEntity?>
 
     @Query("SELECT * FROM cards WHERE id = :id")
@@ -62,7 +87,7 @@ abstract class CardDao {
     /** 카드 전체를 바꾸고, 값이 바뀐 칸의 제안을 지워요(한 트랜잭션). 메모처럼 제안이 없는 칸만 바꾸면 제안은 그대로예요. */
     @Transaction
     open suspend fun updateCard(card: CardEntity) {
-        val before = getById(card.id)?.toDomain() ?: return
+        val before = getById(card.id)?.takeIf { it.mergedInto == null }?.toDomain() ?: return
         update(card)
         dropChangedSuggestions(before)
     }
@@ -70,11 +95,14 @@ abstract class CardDao {
     @Query("DELETE FROM cards WHERE id = :id")
     abstract suspend fun deleteById(id: Long): Int
 
-    @Query("SELECT COUNT(*) FROM cards")
+    @Query("SELECT COUNT(*) FROM cards WHERE mergedInto IS NULL")
     abstract suspend fun count(): Int
 
     @Query("SELECT COUNT(*) FROM cards WHERE imagePath = :imagePath")
     abstract suspend fun countByImagePath(imagePath: String): Int
+
+    @Query("SELECT DISTINCT imagePath FROM cards WHERE imagePath IS NOT NULL")
+    abstract suspend fun referencedImagePaths(): List<String>
 
     @Query("UPDATE imports SET cardId = NULL WHERE cardId = :cardId")
     abstract suspend fun detachImports(cardId: Long): Int
@@ -89,6 +117,15 @@ abstract class CardDao {
         deleteById(id)
         detachImports(id)
         return card
+    }
+
+    /** 사용자 삭제 시에만 병합 보관본까지 함께 처리한다. 원본 폴더에는 접근하지 않는다. */
+    @Transaction
+    open suspend fun deleteGroup(id: Long): List<CardEntity> {
+        val owner = getById(id)?.takeIf { it.mergedInto == null } ?: return emptyList()
+        val group = archivedFor(id) + owner
+        group.forEach { deleteAndDetach(it.id) }
+        return group
     }
 
     /** 같은 원본(정규화 sourceUri)으로 등록된 명함 중 가장 먼저 만든 것의 id */
@@ -167,7 +204,7 @@ abstract class CardDao {
         review: CardReview?,
         readVersion: Int?,
     ) {
-        val before = getById(id)?.toDomain() ?: return
+        val before = getById(id)?.takeIf { it.mergedInto == null }?.toDomain() ?: return
         updateOcrColumns(
             id = id,
             name = fields.name,
@@ -207,14 +244,14 @@ abstract class CardDao {
 
     // ── 저장된 명함 다시 확인 ──
 
-    @Query("SELECT id FROM cards WHERE readVersion < :version AND (imagePath IS NOT NULL OR sourceUri IS NOT NULL) ORDER BY id")
+    @Query("SELECT id FROM cards WHERE mergedInto IS NULL AND readVersion < :version AND (imagePath IS NOT NULL OR sourceUri IS NOT NULL) ORDER BY id")
     abstract suspend fun idsReadBefore(version: Int): List<Long>
 
-    @Query("SELECT COUNT(*) FROM cards WHERE readVersion < :version AND (imagePath IS NOT NULL OR sourceUri IS NOT NULL)")
+    @Query("SELECT COUNT(*) FROM cards WHERE mergedInto IS NULL AND readVersion < :version AND (imagePath IS NOT NULL OR sourceUri IS NOT NULL)")
     abstract fun observeCountReadBefore(version: Int): Flow<Int>
 
     @Transaction
-    @Query("SELECT * FROM card_suggestions ORDER BY cardId")
+    @Query("SELECT * FROM card_suggestions WHERE cardId IN (SELECT id FROM cards WHERE mergedInto IS NULL) ORDER BY cardId")
     abstract fun observeSuggestions(): Flow<List<SuggestionWithCard>>
 
     @Query("SELECT * FROM card_suggestions WHERE cardId = :cardId")
@@ -245,7 +282,7 @@ abstract class CardDao {
         var applied = 0
         for ((cardId, fields) in selected) {
             val changes = suggestion(cardId)?.changes() ?: continue
-            val card = getById(cardId)?.toDomain() ?: continue
+            val card = getById(cardId)?.takeIf { it.mergedInto == null }?.toDomain() ?: continue
             val chosen = changes.filterKeys { it in fields }
             if (chosen.isEmpty()) continue
             update(card.withSuggested(chosen).copy(updatedAt = now).toEntity())

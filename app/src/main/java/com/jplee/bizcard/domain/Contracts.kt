@@ -44,6 +44,9 @@ interface CardRepository {
 
     suspend fun getCard(id: Long): BusinessCard?
 
+    /** 사진 사본을 정리할 때 쓰는 전체 참조 경로. 목록에서 숨긴 병합 보관본까지 포함한다. */
+    suspend fun referencedImagePaths(): Set<String>
+
     /** @return 새로 생성된 id */
     suspend fun insertCard(card: BusinessCard): Long
 
@@ -188,6 +191,8 @@ interface SettingsRepository {
     suspend fun setFolderUri(uri: String?)
 
     suspend fun setSortOrder(order: SortOrder)
+
+    suspend fun setCallerIdEnabled(enabled: Boolean)
 
     suspend fun setLastScanAt(timestamp: Long)
 

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.di.AppContainer
+import com.jplee.bizcard.ui.backup.BackupPanel
 import com.jplee.bizcard.ui.common.SheetShape
 import com.jplee.bizcard.ui.common.UiTexts
 import com.jplee.bizcard.ui.common.WalletScreen
@@ -112,7 +113,11 @@ fun OnboardingScreen(
                             .widthIn(max = 560.dp)
                             .fillMaxWidth()
                             .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = bottomPadding + 24.dp),
-                    ) { Introduction(busy = busy, onPick = pickFolder) }
+                    ) {
+                        Introduction(busy = busy, onPick = pickFolder)
+                        Spacer(Modifier.size(8.dp))
+                        BackupPanel(enabled = !busy, onFirstRestore = onFinished)
+                    }
                 }
             }
         }
@@ -130,7 +135,7 @@ private fun Introduction(busy: Boolean, onPick: () -> Unit) {
         modifier = Modifier.semantics { heading() },
     )
     Text(
-        "명함 사진 폴더를 지정하면 자동으로 명함을 인식해 앱 전용 전화번호부를 만들어요.",
+        "명함 사진 폴더를 고르면 앱에서 촬영한 사진과 폴더에 넣은 명함을 자동으로 등록해요.",
         style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 8.dp, bottom = 24.dp),
@@ -149,7 +154,7 @@ private fun Introduction(busy: Boolean, onPick: () -> Unit) {
         FeatureRow(
             icon = Icons.Outlined.VerifiedUser,
             title = "기기 안에서만 처리",
-            body = "글자 인식(OCR)은 기기 안에서 처리하고, 명함 사진과 정보를 외부로 보내지 않아요.",
+            body = "글자는 기기 안에서 인식해요. 촬영한 원본은 선택한 폴더에 저장하고, 백업 파일은 비밀번호로 보호해요.",
         )
     }
     Surface(

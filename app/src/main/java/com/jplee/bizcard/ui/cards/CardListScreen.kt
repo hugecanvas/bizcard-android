@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 
 import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +59,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -92,6 +94,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.R
 import com.jplee.bizcard.di.AppContainer
+import com.jplee.bizcard.domain.DuplicateCards
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.jplee.bizcard.domain.model.BusinessCard
 import com.jplee.bizcard.domain.model.ScanState
 import com.jplee.bizcard.domain.model.SortOrder
@@ -124,6 +129,7 @@ fun CardListScreen(
     container: AppContainer,
     onOpenCard: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenDuplicates: () -> Unit,
 ) {
     val vm: CardListViewModel = viewModel(factory = CardListViewModel.factory(container))
     val result by vm.result.collectAsStateWithLifecycle()
@@ -179,6 +185,12 @@ fun CardListScreen(
 
     val pickFolder = rememberFolderPicker(onPicked = vm::changeFolder)
     val banner = StatusBanners.from(scanState, folderStatus)
+    val allCards = result?.takeIf { it.isFullList }?.cards
+    val hasDuplicates by produceState(false, allCards) {
+        value = !allCards.isNullOrEmpty() && withContext(Dispatchers.Default) {
+            DuplicateCards.find(allCards, limit = 1).isNotEmpty()
+        }
+    }
     val overview = summary
     val favorites = if (result?.isFullList == true) overview?.favorites.orEmpty() else emptyList()
     KeepTopInView(listState, result, hasFavorites = favorites.isNotEmpty())
@@ -188,6 +200,7 @@ fun CardListScreen(
         header = {
             Column(Modifier.padding(bottom = if (favorites.isEmpty()) 16.dp else 20.dp)) {
                 HeaderBar(title = "명함서랍") {
+                    CameraAction(container, onOpenCard)
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Outlined.Settings, contentDescription = "설정") }
                 }
                 SearchField(query = vm.query, onQueryChange = vm::onQueryChange, onClear = vm::clearQuery)
@@ -230,6 +243,9 @@ fun CardListScreen(
                             // 인식하지 못한 사진이 있으면 (빈 목록일 때도) 한 줄로 알리고, 누르면 그 목록 시트를 바로 열어요.
                             if (unrecognized.isNotEmpty()) {
                                 NoticeRow(Icons.Outlined.ImageSearch, UiTexts.unrecognizedLabel(unrecognized.size), vm::openUnrecognized)
+                            }
+                            if (hasDuplicates && current?.isFullList == true) {
+                                NoticeRow(Icons.Outlined.ContentCopy, "같은 사람일 수 있는 명함이 있어요", onOpenDuplicates, action = "비교")
                             }
                             val review = UiTexts.reviewNotice(overview?.reviewCount ?: 0)
                             if (review != null && current?.isFullList == true) {
@@ -606,7 +622,7 @@ private fun EmptyCards(folderName: String?) {
         Text(UiTexts.EMPTY_TITLE, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Text(
-            UiTexts.galleryHint(folderName),
+            "위의 ‘명함 촬영’을 눌러 첫 명함을 찍어 보세요.\n" + UiTexts.galleryHint(folderName),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

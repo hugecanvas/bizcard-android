@@ -49,7 +49,7 @@ data class RecheckInfo(val state: RecheckState = RecheckState.Idle, val remainin
 }
 
 class SettingsViewModel(
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     private val cardRepository: CardRepository,
     private val folderManager: FolderManager,
     private val cardScanner: CardScanner,
@@ -98,6 +98,18 @@ class SettingsViewModel(
 
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages: Flow<String> = _messages.receiveAsFlow()
+
+    fun setCallerIdEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                settingsRepository.setCallerIdEnabled(enabled)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _messages.send("수신 명함 설정을 저장하지 못했어요. 다시 시도해 주세요.")
+            }
+        }
+    }
 
     fun changeFolder(uri: Uri) = applyFolder { folderManager.setFolder(uri) }
 

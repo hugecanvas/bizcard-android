@@ -62,16 +62,18 @@ class RoomCardRepository(
     }
 
     override suspend fun deleteCard(id: Long) {
-        val deleted = cardDao.deleteAndDetach(id) ?: return
-        val imagePath = deleted.imagePath ?: return
-        // 다른 명함이 같은 이미지를 쓰고 있으면 파일은 남겨요.
-        if (cardDao.countByImagePath(imagePath) > 0) return
-        withContext(Dispatchers.IO) {
-            CardImageFiles.deleteIfInside(cardsDir(), imagePath)
+        val paths = cardDao.deleteGroup(id).mapNotNull { it.imagePath }.distinct()
+        for (imagePath in paths) {
+            if (cardDao.countByImagePath(imagePath) > 0) continue
+            withContext(Dispatchers.IO) {
+                CardImageFiles.deleteIfInside(cardsDir(), imagePath)
+            }
         }
     }
 
     override suspend fun cardCount(): Int = cardDao.count()
+
+    override suspend fun referencedImagePaths(): Set<String> = cardDao.referencedImagePaths().toSet()
 
     override suspend fun findImport(sourceUri: String): ImportRecord? = importDao.find(sourceUri)?.toDomain()
 

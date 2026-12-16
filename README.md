@@ -6,6 +6,26 @@
 갤러리의 "명함 사진 폴더"를 한 번 지정하면, 그 폴더에 들어오는 명함 사진을 기기 안에서 글자 인식(OCR)해
 **앱 전용 전화번호부**를 만들어 주는 Android 앱입니다. 기본 주소록(연락처)에는 저장하지 않습니다.
 
+## 전화 수신 시 명함 표시 (1.7.0)
+
+[1.7.0 설치 파일 다운로드](https://github.com/hugecanvas/bizcard-android/releases/tag/v1.7.0) · [업데이트 안내](RELEASE_1.7.0.md) · [검증 기록과 다음 작업](docs/ROADMAP.md)
+
+**설정 → 전화 수신 → 전화가 오면 명함 표시**에서 직접 켤 수 있습니다. Android 10 이상 지원 기기에서 명함서랍을 발신자 확인 앱으로 선택하고 알림을 허용해야 합니다. 기본 주소록에 없는 번호가 명함 한 장의 휴대폰 또는 유선번호와 정확히 일치하면 이름·회사·직함을 알림으로 잠시 보여 줍니다. [설정과 제한 사항](docs/CALLER_ID.md)
+
+## 중복 명함 감지와 병합 (1.6.0)
+
+목록에서 **비교**를 누르거나 **설정 → 명함 → 중복 명함 관리**를 여세요. 두 사진을 비교하고 남길 항목을 선택한 뒤 병합할 수 있습니다. 보관한 명함은 **보관함 → 따로 표시**로 다시 꺼낼 수 있습니다.
+
+[1.6.0 릴리즈 기록](RELEASE_1.6.0.md) · [병합 사용법](docs/DUPLICATES.md) · [개발 순서](docs/ROADMAP.md)
+
+## 기본 카메라로 명함 촬영 (1.5.0)
+
+명함 목록 위의 **명함 촬영**을 누르고 휴대폰 기본 카메라에서 사진을 확정하세요. 선택한 **명함 사진 폴더**에 원본 한 장을 저장한 뒤, 인식에 성공하면 명함 상세 화면이 열립니다. 이전 버전에서 폴더를 지정했다면 처음 한 번 같은 폴더를 다시 선택해 저장을 허용해 주세요. [저장 위치와 문제 해결](docs/CAMERA.md)
+
+## 전체 백업과 복원 (1.4.0)
+
+**설정 → 백업 및 복원 → 전체 백업하기**에서 명함과 앱에 저장된 사진 사본을 비밀번호로 보호한 `.bizcard` 파일로 저장합니다. 새 휴대폰에서는 첫 화면의 **백업 파일에서 복원**을 누릅니다. [사용 방법과 검증 절차](docs/BACKUP_RESTORE.md)
+
 ## 주요 기능
 
 | 기능 | 설명 |
@@ -65,9 +85,10 @@ ML Kit는 자간을 띄운 이름을 조각내거나 위아래 글자를 세로�
 ## 개인정보
 
 - 글자 인식은 ML Kit 한국어·중국어 **번들 모델**로 기기 안에서만 처리합니다. 한자 읽기에 쓰는 자료도 모두 앱 안에 들어 있습니다.
+- 수신 명함 표시 옵션은 처음에 꺼져 있습니다. 발신자 확인 역할을 맡으면 수신 번호를 기기 안에서 대조합니다. 발신 통화는 무시하며 전화번호를 통화 이력으로 저장하지 않습니다. 연락처나 통화 기록 읽기 권한을 요청하지 않습니다.
 - 앱에 **인터넷 권한이 없습니다**. ML Kit 통계 모듈이 넣는 `INTERNET` 권한도 매니페스트에서 뺐습니다.
-- 명함 DB와 사진 사본은 Android 백업과 기기 이전에서 제외됩니다. 앱을 지우거나 기기를 바꾸면 명함 정보는 옮겨지지 않습니다.
-- 사진 폴더는 저장소 권한 대신 시스템 폴더 선택기(SAF)로 고른 폴더에만 접근합니다.
+- 명함 DB와 사진 사본은 Android 자동 백업 및 자동 기기 이전에서 제외됩니다. 앱을 지우거나 기기를 바꾸기 전에 직접 백업해 주세요. 암호화된 파일은 사용자가 고른 위치에 저장합니다.
+- 시스템 폴더 선택기(SAF)에서 고른 명함 사진 폴더의 사진을 읽고 촬영한 원본을 저장합니다. 촬영은 기본 카메라 앱에 맡기며 명함서랍은 카메라 권한과 전체 사진 접근 권한을 요청하지 않습니다. 동기화 폴더를 선택한 경우 해당 저장 서비스가 사진을 업로드할 수 있습니다.
 
 ## 요구 환경
 
@@ -80,8 +101,8 @@ ML Kit는 자간을 띄운 이름을 조각내거나 위아래 글자를 세로�
 # 디버그 APK와 단위 테스트 (Windows, 메모리 8GB PC에서는 잠금 래퍼로 한 번에 하나만 빌드)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gradle-locked.ps1 assembleDebug testDebugUnitTest
 
-# 서명 release APK
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gradle-locked.ps1 assembleRelease
+# 서명 release APK와 AAB
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\gradle-locked.ps1 assembleRelease bundleRelease
 ```
 
 다른 환경에서는 `./gradlew assembleDebug testDebugUnitTest`처럼 바로 실행해도 됩니다.
@@ -117,8 +138,9 @@ keyPassword=<키 비밀번호>
 | `domain/` | 모듈 사이 계약(인터페이스·모델), 회사 이름 비교(`CompanyNames`, `CompanyPeers`) |
 | `parser/` | OCR 결과 → 명함 필드 파서. 글자 배치(`CardLayout`), 이름·회사 고르기(`NameCompanyPicker`), 영문 이름(`RomanNames`), 로마자 주소(`EnglishAddress`) |
 | `scan/` | 폴더 접근(SAF), ML Kit OCR, 다시 읽기와 투표(`ReadingVote`), 스캔 파이프라인, 저장된 명함 다시 확인(`CardRechecker`), 주기 스캔(WorkManager) |
-| `data/` | Room DB v3(명함·처리 기록·다시 확인 제안), DataStore 설정 |
+| `data/` | Room DB v4(명함·병합 관계·처리 기록·다시 확인 제안), DataStore 설정 |
 | `ui/` | Compose 화면(첫 화면·목록·상세·편집·설정·바뀔 값 고르기), 전화·문자·메일 연결. 색은 `ui/theme/Palette.kt` |
+| `caller/` | 수신 전화 허용 응답, 기기 내 번호 대조와 명함 알림 |
 | `di/` | 구현 연결 |
 
 ### 한자 읽기에 쓰는 자료
@@ -132,4 +154,4 @@ keyPassword=<키 비밀번호>
 | `admin_regions.tsv` | 시도·시군구·일반구. 위 법정동코드 자료와 글자 단위로 대조했습니다 |
 | `admin_regions_hanja.tsv` | 시도·시군구의 한자 표기(독음이 한글 이름과 같은지 테스트로 확인)와, 같은 글자의 다른 꼴(Unihan에서 만듦) |
 
-개발 계획과 작업 규칙은 [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md)에 있습니다.
+현재 [작업 규칙](AGENTS.md)과 [개발 순서](docs/ROADMAP.md)를 우선합니다. [초기 개발 기록](docs/DEVELOPMENT_PLAN.md)도 함께 보관합니다.

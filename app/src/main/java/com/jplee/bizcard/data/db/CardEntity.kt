@@ -50,6 +50,8 @@ data class CardEntity(
     @ColumnInfo(defaultValue = "''") val companyCandidates: String = "",
     /** 이 명함을 읽은 인식 규칙 버전, 1.1 이하에서 읽은 명함은 0 (v3) */
     @ColumnInfo(defaultValue = "0") val readVersion: Int = 0,
+    /** 병합할 때 원본을 지우지 않고 대표 명함에 연결한다. 일반 명함은 null이다. */
+    val mergedInto: Long? = null,
 )
 
 /**

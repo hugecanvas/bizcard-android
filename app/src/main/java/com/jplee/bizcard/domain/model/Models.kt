@@ -225,6 +225,8 @@ data class AppSettings(
     val lastScanAt: Long = 0L,
     /** 기존 명함에 적용한 파서 규칙 버전(CardParser.version). 0이면 아직 한 번도 적용하지 않았어요(v1.1에서 추가). */
     val parserVersion: Int = 0,
+    /** 기기마다 사용자가 직접 켜는 수신 명함 표시 옵션. 명함 백업에는 넣지 않는다. */
+    val callerIdEnabled: Boolean = false,
 )
 
 enum class ImportStatus {

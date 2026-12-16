@@ -57,6 +57,13 @@ class StatusBannersTest {
         assertEquals(BannerAction.RETRY, (banner as StatusBanner.Error).action)
     }
 
+    @Test
+    fun `새 기기에서 복원 후 폴더 미지정은 권한 상실과 구분한다`() {
+        val state = ScanState.Failed("x", ScanFailure.FOLDER_ACCESS)
+        val banner = StatusBanners.from(state, FolderStatus(null, null, false)) as StatusBanner.Error
+        assertEquals("명함 사진 폴더가 지정되지 않았어요", banner.title)
+    }
+
     private fun error(kind: ScanFailure): StatusBanner.Error =
         StatusBanners.from(ScanState.Failed("원문", kind), okFolder) as StatusBanner.Error
 }

@@ -60,6 +60,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jplee.bizcard.di.AppContainer
 import com.jplee.bizcard.domain.model.RecheckState
 import com.jplee.bizcard.domain.model.ScanState
+import com.jplee.bizcard.ui.backup.BackupPanel
 import com.jplee.bizcard.ui.common.HeaderBar
 import com.jplee.bizcard.ui.common.LineButton
 import com.jplee.bizcard.ui.common.ProgressLine
@@ -81,6 +82,7 @@ fun SettingsScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onOpenSuggestions: () -> Unit,
+    onOpenDuplicates: () -> Unit,
 ) {
     val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(container))
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -124,7 +126,7 @@ fun SettingsScreen(
                     SectionHeader("명함 사진 폴더")
                     WalletCard { FolderSection(folder, running, pickFolder, vm::requestRescan) }
                     progress?.let { ScanProgressBanner(it, Modifier.padding(top = 12.dp)) }
-                    (scanState as? ScanState.Failed)?.let {
+                    (scanState as? ScanState.Failed)?.takeIf { folder?.folderUri != null }?.let {
                         Text(
                             "최근 스캔 실패: ${StatusBanners.forFailure(it.kind).title}",
                             style = MaterialTheme.typography.bodyMedium,
@@ -140,6 +142,11 @@ fun SettingsScreen(
                         }
                     }
 
+                    SectionHeader("전화 수신")
+                    WalletCard {
+                        CallerIdPanel(settings?.callerIdEnabled, vm::setCallerIdEnabled)
+                    }
+
                     SectionHeader("명함")
                     WalletCard {
                         ValueRow("저장된 명함") {
@@ -150,6 +157,13 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
+                        HorizontalDivider()
+                        SettingRow(
+                            title = "중복 명함 관리",
+                            body = "비슷한 명함을 비교하거나 병합한 명함을 다시 꺼내요.",
+                            onClick = onOpenDuplicates,
+                            onClickLabel = "중복 명함 관리 열기",
+                        ) { Chevron() }
                         if (unrecognized.isNotEmpty()) {
                             HorizontalDivider()
                             SettingRow(
@@ -167,6 +181,13 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+
+                    SectionHeader("백업 및 복원")
+                    WalletCard {
+                        val available = !running && recheck.state !is RecheckState.Running
+                        BackupPanel(enabled = available, canExport = (cardCount ?: 0) > 0)
+                        if (!available) Note("명함 인식이 끝나면 백업과 복원을 할 수 있어요.")
                     }
 
                     SectionHeader("개인정보")
@@ -229,7 +250,7 @@ private fun FolderSection(folder: FolderInfo?, running: Boolean, onPick: () -> U
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                "이 폴더에 들어오는 명함 사진을 자동으로 등록해요",
+                "앱에서 촬영한 원본을 이 폴더에 저장하고 새 명함을 자동으로 등록해요.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
